@@ -1,0 +1,125 @@
+---
+title: RIMORA v1.5 — View 2: Live Ops, Release & Change Workflow (S5)
+---
+flowchart TD
+    %% View 2 of 4 — Separate long-running Ops workflow (PH06/PH07).
+    %% Companion views: 01-delivery.mmd · 03-platform.mmd · 04-observability.mmd
+    %% DEC-xx tags map to docs/reviews/final/RIMORA-v1.5-Final-Review.md §4
+
+    classDef opsLoop fill:#064e3b,stroke:#34d399,color:#ecfdf5
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef subNode fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef extNode fill:#334155,stroke:#94a3b8,color:#e2e8f0
+
+    subgraph S5["5. Live Ops & Change — SEPARATE LONG-RUNNING WORKFLOW (PH06/PH07)"]
+        DocSeal3Ext(["Gate 3 Seal (View 1)"]):::extNode
+        ReleaseEvent["ReleaseEventDispatcher<br/>release_sealed event + idempotency key<br/>release_id, seal_hash, parent_run_id<br/>[DEC-07]"]:::eventNode
+        PostBuildRouter{"PostBuildRouter<br/>child build (hotfix / CR)?<br/>[DEC-07]"}:::policyNode
+        OpsStartGuard{"OpsStartGuard<br/>live ops thread for release?<br/>[DEC-07]"}:::policyNode
+        ReleaseExecutor["ReleaseExecutor<br/>change window · migration checks · backup<br/>signed artifact digest · canary<br/>[DEC-08]"]:::opsLoop
+        PostDeployVerification["PostDeployVerification<br/>smoke · SLO/security · ont compat<br/>deployment attestation<br/>[DEC-08]"]:::opsLoop
+        OpsIn(["Ops Workflow Start<br/>ONE thread per release"]):::docNode
+        LiveOps["PH06-S5OPS: Live Ops & SLOs"]:::opsLoop
+        Monitor["PH07-S5MON: Telemetry<br/>aggregates + ont gap signals"]:::opsLoop
+        GapDebounce["Gap Dedup/Debounce<br/>signature + window<br/>[DEC-13]"]:::ontNode
+        EventClass{"Event & Change Classifier<br/>[DEC-11]"}:::policyNode
+        TuningBreaker{"TuningBreaker<br/>1-2: apply (sealed envelope, audited, auto-rollback)<br/>3: Sup | 4+: HoldOps<br/>[DEC-14]"}:::policyNode
+        SecIR["Security IR Sub-path<br/>contain · forensics · no auto-rollback<br/>[DEC-08]"]:::holdNode
+        IncDetect["Incident Detected"]:::holdNode
+        IncTriage["PH07-S5INC: Triage & Repro"]:::daNode
+        RollbackEval{"Rollback or Hotfix?<br/>(triage-evidenced)"}:::lgNode
+        ExecRollback["Rollback to Sealed Release<br/>+ Prior Ont Snapshot"]:::holdNode
+        RollbackVerified["RollbackVerified<br/>data + schema compatibility<br/>[DEC-08]"]:::opsLoop
+        RollbackRecord["RollbackRecord<br/>→ ApprovalLedger + SealIngest + T0b<br/>[DEC-08]"]:::ledgerNode
+        EmergGate{{"Emergency Hotfix Gate<br/>interrupt() → ApprovalLedger<br/>triage-evidenced only · timeout → Page"}}:::hitlGate
+        EmergNorm["Normalize + Fast-Track<br/>artifact SEALED · assurance PROVISIONAL<br/>waiver{scope, reason, deferred, ttl}<br/>[DEC-03]"]:::policyNode
+        EmergEval{"Emergency Router<br/>APPROVE | REJECT | HOLD"}:::lgNode
+        Page["Default: Rollback + Page On-Call<br/>[DEC-19]"]:::holdNode
+        HotfixOut(["ChangeRequested event<br/>NEW delivery run<br/>parent_release_id, incident_id, repro_test_id<br/>[DEC-07]"]):::subNode
+        PIR["PIR & Backfill Queue<br/>Mandatory Regression & Ont Delta<br/>WAIVED → RESEALED · blocks closure<br/>[DEC-08]"]:::tddNode
+        SupChange["Supervisor: Ops/Change<br/>(context S5)"]:::supNode
+        CRBudgetGuard{"CR Budget Guard<br/>max_cr_per_release / max_cr_per_30d<br/>[DEC-14]"}:::policyNode
+        ChangeGate{{"Change / Closure Gate<br/>interrupt() → ApprovalLedger<br/>timeout → HoldOps"}}:::hitlGate
+        ChangeNorm["Normalize + Verify sig/decision + Audit<br/>[DEC-10]"]:::policyNode
+        ChangeEval{"Change Router<br/>APPROVE | REJECT | DEFER | HOLD"}:::lgNode
+        CR_LowOut(["Low-Risk CR → new delivery run<br/>[DEC-07]"]):::subNode
+        CR_HighOut(["High-Risk CR → PH02 (View 1)"]):::daNode
+        CR_HoldOut(["CR Hold → HoldOps"]):::holdNode
+        HoldOps["HoldOps (state in T0b)<br/>ops-local origin + resume targets<br/>[DEC-06]"]:::holdNode
+        HoldEscBreaker{"Hold Escalation Breaker<br/>time-box + counter<br/>[DEC-19]"}:::policyNode
+        ClosureReadiness{"ClosureReadiness<br/>PIR drained · no open waiver · RTM complete<br/>[DEC-08]"}:::policyNode
+        DocSealOps["Ops/CR Seal<br/>Unlock PH08 (View 1)"]:::docNode
+    end
+
+    %% ----- external refs -----
+    LedgerExt["ApprovalLedger (View 3)"]:::extNode
+    SealIngestExt["SealIngest (View 3)"]:::extNode
+    SealStatesExt["SealStates (View 3)"]:::extNode
+    OntEvoExt["OntologyEvo (View 3)"]:::extNode
+    PH04Ext(["PH04_In (View 1)"]):::extNode
+    PH08Ext(["PH08 Closure (View 1)"]):::extNode
+    CancelExt(["CancelGate (View 1)"]):::extNode
+
+    %% ----- flows -----
+    DocSeal3Ext ==>|"release_sealed event"| ReleaseEvent
+    ReleaseEvent --> PostBuildRouter
+    PostBuildRouter -->|"child build: update_state on LIVE ops thread"| SupChange
+    PostBuildRouter -->|"first release"| OpsStartGuard
+    OpsStartGuard -->|"absent"| ReleaseExecutor --> PostDeployVerification --> OpsIn
+    OpsStartGuard -->|"already live: refresh sealed-release pointer"| LiveOps
+    PostDeployVerification ==>|"verification failure"| ExecRollback
+    OpsIn --> LiveOps --> Monitor --> EventClass
+
+    EventClass ==>|"Security"| SecIR ==>|"incident confirmed"| IncTriage
+    EventClass ==>|"Outage"| IncDetect
+    EventClass ==>|"Emergency (triage-evidenced)"| EmergGate
+    EventClass -->|"Tuning"| TuningBreaker
+    EventClass -->|"CR / Closure"| SupChange
+    TuningBreaker -->|"1-2"| LiveOps
+    TuningBreaker ==>|"3: Sup"| SupChange
+    TuningBreaker ==>|"4+: Hold"| HoldOps
+    Monitor -.->|"gap signals"| GapDebounce -.->|"deduped"| OntEvoExt
+
+    IncDetect --> IncTriage --> RollbackEval
+    RollbackEval ==>|"Rollback"| ExecRollback
+    RollbackEval ==>|"Hotfix (after repro)"| EmergGate
+    ExecRollback --> RollbackVerified --> RollbackRecord --> PIR
+    RollbackRecord -.->|"tombstone bad release"| SealIngestExt
+    EmergGate ==> EmergNorm --> EmergEval
+    EmergEval -->|"APPROVE"| HotfixOut
+    EmergEval ==>|"REJECT / HOLD"| Page --> ExecRollback
+    EmergEval -.->|"approval record"| LedgerExt
+    EmergNorm ==>|"waiver record"| SealIngestExt
+    HotfixOut -->|"NEW delivery run"| PH04Ext
+    HotfixOut -.->|"deployment event"| PIR
+    PIR -->|"Backfill CR"| SupChange
+    PIR ==>|"WAIVED → RESEALED"| SealStatesExt
+    PIR -->|"Stabilized (backfill closed)"| LiveOps
+    PIR -.->|"ont delta"| OntEvoExt
+
+    SupChange --> CRBudgetGuard
+    CRBudgetGuard ==>|"cap"| CR_HoldOut
+    CRBudgetGuard -->|"OK"| ChangeGate ==> ChangeNorm --> ChangeEval
+    ChangeEval -->|"Low-Risk CR"| CR_LowOut -->|"NEW delivery run"| PH04Ext
+    ChangeEval -->|"High-Risk CR"| CR_HighOut
+    ChangeEval -->|"DEFER (defer_count)"| LiveOps
+    ChangeEval ==>|"REJECT / HOLD"| CR_HoldOut --> HoldOps
+    ChangeEval -->|"APPROVE Closure"| ClosureReadiness
+    ClosureReadiness ==>|"ready"| DocSealOps --> PH08Ext
+    ClosureReadiness ==>|"blocked"| CR_HoldOut
+    ChangeEval -.->|"approval record"| LedgerExt
+
+    HoldOps -->|"ops remediation"| SupChange
+    HoldOps ==>|"Escalate (time-boxed)"| HoldEscBreaker
+    HoldEscBreaker ==>|"cap"| CancelExt
+    HoldOps ==>|"CANCEL"| CancelExt

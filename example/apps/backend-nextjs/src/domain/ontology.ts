@@ -1,6 +1,8 @@
 import { SwimlanePhase, WorkflowNode } from "./entities";
 
-export const ONTOLOGY_VERSION = "ont-v1.4.0";
+export const ONTOLOGY_VERSION = "ont-v1.5.0";
+export const POLICY_VERSION = "pol-v1.5.0";
+export const QUARANTINE_CAP_RATIO = 0.02;
 
 export const CANONICAL_NOUNS = new Set([
   "Intent",

@@ -21,7 +21,7 @@ server:
         - OPTIONS
 
 database:
-  uri: sqlite://rimora_rust.sqlite?mode=rwc
+  uri: sqlite://../../shared/data/rimora.sqlite?mode=rwc
   enable_logging: false
   min_connections: 1
   max_connections: 5

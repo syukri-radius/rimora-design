@@ -1,0 +1,227 @@
+---
+title: RIMORA v1.5 — View 1: Delivery Control Plane (S1–S4)
+---
+flowchart TD
+    %% View 1 of 4 — Delivery lifecycle: intent → charter → 2-stage design → Gate 2 → PH04 → PH05 → Gate 3.
+    %% Companion views: 02-ops.mmd · 03-platform.mmd · 04-observability.mmd
+    %% DEC-xx tags map to docs/reviews/final/RIMORA-v1.5-Final-Review.md §4
+
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef lcNode fill:#312e81,stroke:#a5b4fc,color:#eef2ff
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef subNode fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+    classDef sandboxNode fill:#172554,stroke:#60a5fa,color:#eff6ff
+    classDef qaNode fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef terminal fill:#111827,stroke:#64748b,color:#e2e8f0
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef extNode fill:#334155,stroke:#94a3b8,color:#e2e8f0
+
+    subgraph S1["1. Sponsorship & Portfolio Governance"]
+        PH01_Intake[["PH01 Intake<br/>mode: NEW | ENHANCEMENT | BUG_FIX"]]:::lcNode
+        IntentRouter{"Intent Mode Router<br/>[DEC-15]"}:::policyNode
+        GovProfile["Governance Profile → T0b + Ledger<br/>[DEC-15]"]:::specNode
+        PH02_Charter[["PH02 Charter<br/>Scope + SLA + Test Budget + Token Budget"]]:::daNode
+        Sup1["Sup1 Governance Briefing"]:::supNode
+        Gate1_HITL{{"Gate 1: Feasibility & Investment<br/>interrupt() → ApprovalLedger<br/>timeout → HoldDelivery"}}:::hitlGate
+        Gate1_Norm["Normalize + Verify sig/role/decision/request_hash<br/>[DEC-10]"]:::policyNode
+        Gate1_Eval{"Gate 1 Router"}:::lgNode
+        RevBreaker1{"RevBreaker1<br/>[DEC-14]"}:::policyNode
+        DocSeal1["Gate 1 Seal"]:::docNode
+        PH08_Closure[["PH08 Closure<br/>RTM + Archive + closure_reason"]]:::daNode
+        ClosedCancelled(["Closed: Cancelled / Rejected"]):::terminal
+        ClosedDone(["Closed: Operational & Governed"]):::terminal
+    end
+
+    subgraph S2["2. Product, Ontology & TDD Contract Authority (PH03, 2-Stage)"]
+        PH03_In(["PH03 Drafts + Intent"]):::docNode
+        PH03_Lead["PH03-S2DSN Design Lead<br/>SDD, ADR, WBS & RTM"]:::daNode
+        OntBind["OntBind<br/>writes Candidate Ontology only<br/>[DEC-13]"]:::ontNode
+        TddSpec["TddSpec<br/>authored AGAINST bound ont slice<br/>[DEC-16]"]:::tddNode
+        ArchRev["Arch & FinOps Review"]:::daNode
+        SecThreat["Security & Threat Review"]:::qaNode
+        CompRev["Compliance & GRC Review"]:::qaNode
+        PH03_Agg["PH03 Aggregator<br/>all-must-complete join + timeout<br/>conflict precedence GRC → Sec → Ont → Arch → Lead<br/>[DEC-16]"]:::docNode
+        ContractAmend["Contract Amendment (governed)<br/>delta → re-hash → DocSeal_Delta<br/>waiver_ref + scope + ttl<br/>[DEC-03]"]:::tddNode
+        RevBreaker2{"RevBreaker2<br/>[DEC-14]"}:::policyNode
+    end
+
+    subgraph S3["3. Risk, Assurance & TDD QA"]
+        Sup2["Sup2 Design/TDD Briefing"]:::supNode
+        Gate2_HITL{{"Gate 2: Design & Test Contract<br/>interrupt() → ApprovalLedger<br/>timeout → HoldDelivery"}}:::hitlGate
+        Gate2_Norm["Normalize + Verify + SHA/Ont<br/>[DEC-10]"]:::policyNode
+        Gate2_Eval{"Gate 2 Router"}:::lgNode
+        DocSeal2["Gate 2 Seal<br/>SEALED: suite_sha256 + ont_v<br/>+ slice_hash + quarantine_list_hash<br/>[DEC-02]"]:::docNode
+        Sup3["Sup3 QA/RTM Release Pack"]:::supNode
+        Gate3_HITL{{"Gate 3: Release / Cutover<br/>interrupt() → ApprovalLedger<br/>timeout → HoldDelivery"}}:::hitlGate
+        Gate3_Norm["Normalize + Verify + Hash/Ont/quarantine/waiver parity<br/>Crit Defects == 0<br/>[DEC-08]"]:::policyNode
+        Gate3_Eval{"Gate 3 Router"}:::lgNode
+        DocSeal3["Gate 3 Seal → release_sealed event<br/>[DEC-07]"]:::docNode
+
+        HoldDelivery["HoldDelivery (state in T0b)<br/>origin, invalidation_set, resume targets, budget, sla<br/>[DEC-06]"]:::holdNode
+        HoldOps["HoldOps (state in T0b) — see View 2<br/>[DEC-06]"]:::holdNode
+        HoldRemediate{"Remediation Router (by impact)<br/>[DEC-06]"}:::policyNode
+        HoldEscBreaker{"Hold Escalation Breaker<br/>[DEC-19]"}:::policyNode
+        CancelGate{{"Cancel Gate<br/>interrupt() → ApprovalLedger<br/>[DEC-06]"}}:::hitlGate
+        DefectClassify{"Defect Classifier (single authority)<br/>code | ontology | design | contract | tdd_baseline<br/>[DEC-05]"}:::policyNode
+        DefectBreaker{"DefectBreaker (ALL categories)<br/>[DEC-14]"}:::policyNode
+
+        subgraph PH05_Sub["PH05: Independent TDD Verification"]
+            QaLead["QA Lead"]:::qaNode
+            FuncQA["Functional QA"]:::qaNode
+            NonFuncQA["Non-Functional QA<br/>HOTFIX: targeted only"]:::qaNode
+            HotfixQA["Hotfix QA (scoped)<br/>[DEC-03]"]:::qaNode
+            QuarantineProposal["FlakeQuarantineProposal<br/>metadata only · cap ≤2%<br/>[DEC-02]"]:::policyNode
+            QaPolicy["QA Policy Gate<br/>RTM + Hash/Ont/Quarantine Match"]:::policyNode
+            QaEval{"QA Triage"}:::lgNode
+            QaBreaker{"QA Breaker<br/>[DEC-14]"}:::policyNode
+            QaEvidence["QA Evidence Seal<br/>[DEC-10]"]:::docNode
+        end
+    end
+
+    subgraph S4["4. Delivery — TDD Wired Coding (PH04)"]
+        subgraph PH04_Sub["PH04: Red-Green-Refactor Coding Loop"]
+            PH04_In(["PH04 Entry<br/>PinBuildContext → T0b<br/>[DEC-02]"]):::docNode
+            RedGate{"Red Baseline Verified?"}:::tddNode
+            RedWaiverGate{{"Red Waiver Gate<br/>interrupt() → ApprovalLedger<br/>[DEC-03]"}}:::hitlGate
+            RepoExp["RepoExplorer"]:::subNode
+            Coder["Coder Agent<br/>Typed Actions"]:::sandboxNode
+            CmdPolicy{"Shell Policy-as-Code<br/>checked BEFORE execution<br/>[DEC-09]"}:::policyNode
+            SupShell["SupShell Build/Shell Policy"]:::supNode
+            ShellGate{{"ShellGate<br/>interrupt() → ApprovalLedger"}}:::hitlGate
+            ShellNorm["Normalize + Verify + Audit<br/>[DEC-10]"]:::policyNode
+            ShellEval{"ShellGate Router"}:::lgNode
+            ExecSandbox["Sandboxed Runner<br/>SINGLE authoritative execution env<br/>[DEC-04]"]:::sandboxNode
+            TamperGuard{"Post-exec hash recheck vs pin<br/>[DEC-04]"}:::tddNode
+            MutationPolicy{"MutationPolicy<br/>Block Test/Ont Edits<br/>[DEC-09]"}:::policyNode
+            IntegrityIncident["Integrity Incident<br/>HARD STOP, never a retry<br/>[DEC-04]"]:::holdNode
+            ReflectEval{"All Sealed Tests Green?<br/>(signed report)<br/>[DEC-04]"}:::lgNode
+            CodeBreaker{"Coding Breaker<br/>1-2 Coder | 3 Escalate | 4+ Hold<br/>[DEC-14]"}:::policyNode
+            CodeEscGate{{"Code Escalation Gate<br/>RETRY_WITH_GUIDANCE | HOLD | ABORT<br/>[DEC-05]"}}:::hitlGate
+            DocSealShell["Build Artifact Seal<br/>verified success only<br/>[DEC-04]"]:::docNode
+        end
+    end
+
+    subgraph ExtRefs["External Refs (View 3)"]
+        LedgerExt["ApprovalLedger (View 3)"]:::extNode
+        IngestExt["SealIngest (View 3)"]:::extNode
+        OntPublishExt["OntPublish (View 3)"]:::extNode
+        T0bExt["T0b (View 3)"]:::extNode
+        OntEvoExt["OntologyEvo (View 3)"]:::extNode
+    end
+
+    %% ----- flows -----
+    PH01_Intake --> IntentRouter
+    IntentRouter -->|"NEW"| PH02_Charter
+    IntentRouter -->|"ENHANCEMENT"| PH03_In
+    IntentRouter -->|"BUG_FIX"| TddSpec
+    IntentRouter -.-> GovProfile
+    PH02_Charter --> Sup1 --> Gate1_HITL ==> Gate1_Norm --> Gate1_Eval
+    Gate1_Eval -->|"APPROVE"| DocSeal1
+    Gate1_Eval -->|"REVISE"| RevBreaker1
+    RevBreaker1 -->|"under cap"| PH02_Charter
+    RevBreaker1 ==>|"cap"| HoldDelivery
+    Gate1_Eval ==>|"HOLD"| HoldDelivery
+    Gate1_Eval ==>|"REJECT"| PH08_Closure
+    Gate1_Eval -.->|"approval record"| LedgerExt
+
+    DocSeal1 --> PH03_In --> PH03_Lead --> OntBind --> TddSpec
+    TddSpec --> ArchRev & SecThreat & CompRev
+    ArchRev & SecThreat & CompRev --> PH03_Agg
+    OntBind -.->|"bound slice"| PH03_Agg
+    PH03_Agg --> Sup2
+    PH03_Agg -.->|"draft tags"| IngestExt
+
+    Sup2 --> Gate2_HITL ==> Gate2_Norm --> Gate2_Eval
+    Gate2_Eval -->|"APPROVE"| DocSeal2
+    Gate2_Eval -->|"APPROVE (ont-only)"| OntPublishExt
+    Gate2_Eval -->|"REVISE"| RevBreaker2
+    RevBreaker2 -->|"under cap"| PH03_Lead
+    RevBreaker2 ==>|"cap"| HoldDelivery
+    Gate2_Eval ==>|"HOLD / REJECT"| HoldDelivery
+    Gate2_Eval -.->|"approval record"| LedgerExt
+
+    DocSeal2 --> PH04_In --> RedGate
+    ContractAmend -->|"DocSeal_Delta"| PH04_In
+    RedGate -->|"Red Confirmed"| RepoExp --> Coder
+    RedGate -->|"Waiver requested"| RedWaiverGate
+    RedWaiverGate -->|"APPROVE + waiver_ref"| RepoExp
+    RedWaiverGate ==>|"REJECT"| HoldDelivery
+    RedWaiverGate -.->|"waiver record"| LedgerExt
+    RedGate -->|"Missing / False Green"| DefectClassify
+    Coder -.->|"declared contract change request"| ContractAmend
+
+    Coder --> CmdPolicy
+    CmdPolicy -->|"Allowlisted"| ExecSandbox
+    CmdPolicy -->|"Needs Approval"| SupShell --> ShellGate ==> ShellNorm --> ShellEval
+    ShellEval -->|"APPROVE (bound argv + image)"| ExecSandbox
+    ShellEval -->|"REVISE (shell_request_id)"| SupShell
+    ShellEval ==>|"REJECT / HOLD"| HoldDelivery
+    ShellEval -.->|"approval record"| LedgerExt
+    ExecSandbox -->|"build failure / policy denial"| CodeBreaker
+    ExecSandbox --> TamperGuard
+    TamperGuard -->|"Pass"| ReflectEval
+    TamperGuard ==>|"surreptitious edit"| MutationPolicy
+    MutationPolicy -->|"Denied / Protected Edit"| IntegrityIncident
+    IntegrityIncident ==> HoldDelivery
+    ReflectEval -->|"Green"| DocSealShell --> QaLead
+    ReflectEval -->|"Fail"| CodeBreaker
+    CodeBreaker -->|"1-2"| Coder
+    CodeBreaker ==>|"3: Escalate"| CodeEscGate
+    CodeBreaker ==>|"4+ / Cap"| HoldDelivery
+    CodeEscGate -->|"RETRY_WITH_GUIDANCE"| Coder
+    CodeEscGate ==>|"HOLD"| HoldDelivery
+    CodeEscGate ==>|"ABORT"| CancelGate
+    CodeEscGate -.->|"approval record"| LedgerExt
+
+    QaLead --> FuncQA & NonFuncQA
+    QaLead -.->|"proposal only"| QuarantineProposal
+    QuarantineProposal -.->|"quarantine_list_hash"| T0bExt
+    QuarantineProposal -.->|"sign-off"| Sup3
+    FuncQA --> QaPolicy
+    NonFuncQA --> QaPolicy
+    FuncQA --> HotfixQA --> QaPolicy
+    QaPolicy --> QaEval
+    QaEval -->|"Harness / Flake"| QaBreaker
+    QaBreaker -->|"1-2"| QaLead
+    QaBreaker ==>|"3+"| HoldDelivery
+    QaEval -->|"Defect"| DefectClassify
+    QaEval -->|"PASS + RTM & Ont OK"| QaEvidence --> Sup3
+
+    DefectClassify --> DefectBreaker
+    DefectBreaker -->|"1-2: code"| ContractAmend
+    DefectBreaker -->|"1-2: contract"| ContractAmend
+    DefectBreaker -->|"1-2: design"| PH03_Lead
+    DefectBreaker -->|"1-2: ontology"| OntEvoExt
+    DefectBreaker -->|"1-2: tdd_baseline"| RedGate
+    DefectBreaker ==>|"3+"| HoldDelivery
+
+    Sup3 --> Gate3_HITL ==> Gate3_Norm --> Gate3_Eval
+    Gate3_Eval -->|"APPROVE"| DocSeal3
+    Gate3_Eval -->|"REVISE / Defects"| DefectClassify
+    Gate3_Eval ==>|"HOLD / REJECT"| HoldDelivery
+    Gate3_Eval -.->|"approval record"| LedgerExt
+
+    %% ----- holds -----
+    HoldDelivery --> HoldRemediate
+    HoldRemediate -->|"code / harness"| PH04_In
+    HoldRemediate -->|"contract (tests_only)"| ContractAmend
+    HoldRemediate -->|"design or full"| PH03_Lead
+    HoldRemediate -->|"ontology"| OntEvoExt
+    HoldRemediate -->|"charter"| PH02_Charter
+    HoldRemediate -->|"Re-Eval (via PH05 first)"| QaLead
+    HoldRemediate ==>|"STALE hash check"| IngestExt
+    HoldDelivery ==>|"Escalate (time-boxed)"| HoldEscBreaker
+    HoldEscBreaker -->|"under cap"| Gate1_HITL
+    HoldEscBreaker ==>|"cap"| CancelGate
+    HoldDelivery ==>|"CANCEL"| CancelGate
+    CancelGate ==> PH08_Closure
+    CancelGate -.->|"signed cancel decision"| LedgerExt
+    PH08_Closure ==> ClosedDone
+    PH08_Closure ==> ClosedCancelled

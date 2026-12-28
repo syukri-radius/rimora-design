@@ -25,7 +25,7 @@ flowchart TB
         A_Ctrl["Presentation: JSON Routes + Swagger (/docs)"]
         A_UC["Application: SdlcOrchestrationUseCases + OntologySlicePolicy"]
         A_AI["Infra: LangGraph StateGraph + createDeepAgent()"]
-        A_DB[("SQLite + sqlite-vec (vec0): rimora_ts.sqlite")]
+        A_DB[("Shared SQLite + sqlite-vec (vec0): shared/data/rimora.sqlite")]
         A_MW --> A_Ctrl --> A_UC
         A_AI -.->|IMultiAgentEngine| A_UC
         A_DB -.->|IVectorRagRepository| A_UC
@@ -143,32 +143,47 @@ erDiagram
 
 ---
 
-## 5. Quickstart & Verification
+## 5. Quickstart & Verification (v1.5)
 
-### 1. Run Backend Option A (Next.js + LangGraph + DeepAgents + `sqlite-vec`)
+### 1. Run Shared SQLite Database Migration
 ```bash
-cd apps/backend-nextjs
-npm install
-OPENAI_API_KEY=sk-... npm run dev
-# Swagger UI: http://localhost:3001/docs
-# OpenAPI JSON: http://localhost:3001/openapi.json
+cd example
+./scripts/migrate.sh
+# Creates/migrates shared/data/rimora.sqlite (override with RIMORA_DB_PATH)
 ```
 
-### 2. Run Backend Option B (Rust + Loco + Rig + `sqlite-vec`)
-```bash
-cd apps/backend-rust-loco
-OPENAI_API_KEY=sk-... cargo run -- start
-# Swagger UI: http://localhost:5150/docs
-# OpenAPI JSON: http://localhost:5150/openapi.json
-```
-*(Note: Both backends automatically fall back to deterministic SHA-256 64-dim unit embeddings and offline POC agent responses when `OPENAI_API_KEY` is omitted, so `sqlite-vec` KNN queries, Ontology Slice `422` rejections, and HITL gates work out of the box.)*
+### 2. Configure OpenCode Go AI API (Optional — per-node model routing)
+Both backends share the same environment variables (`OPENCODE_API_KEY` falls back to `OPENAI_API_KEY`, else offline deterministic POC mode):
 
-### 3. Run the Visual Studio (`@xyflow/react`)
+| Variable | Purpose | Default |
+| :--- | :--- | :--- |
+| `RIMORA_DB_PATH` | Shared SQLite DB path for both backends | `example/shared/data/rimora.sqlite` |
+| `OPENCODE_API_KEY` | OpenCode Go AI API key | *(fallback: `OPENAI_API_KEY`)* |
+| `OPENCODE_BASE_URL` | OpenCode Go endpoint URL | `https://opencode.ai/zen/go/v1` |
+| `RIMORA_MODEL_DEFAULT` / `OPENCODE_MODEL` | Default model | `glm-5` (OpenCode Go) / `gpt-4o-mini` (OpenAI) |
+| `RIMORA_MODEL_INTAKE` | Model for `intake` nodes | default |
+| `RIMORA_MODEL_DESIGN` | Model for `design_tdd` nodes | default |
+| `RIMORA_MODEL_CODER` | Model for `tdd_coder` nodes | default |
+| `RIMORA_MODEL_QA` | Model for `qa_verify` nodes | default |
+
+### 3. Start Services (Unified Script or Individually)
 ```bash
-cd apps/frontend-web
-npm install
-npm run dev
-# Studio UI: http://localhost:3000
+cd example
+OPENCODE_API_KEY="your-key" \
+RIMORA_MODEL_DEFAULT="glm-5" \
+RIMORA_MODEL_CODER="minimax-m2.5" \
+RIMORA_MODEL_QA="deepseek-r1" \
+./scripts/start.sh all   # or: ts | rust | frontend
+```
+- **Frontend Studio (`@xyflow/react`)**: `http://localhost:3000`
+- **Backend A (Next.js + LangGraph + DeepAgents)**: `http://localhost:3001` | Swagger UI: `http://localhost:3001/docs` | OpenAPI JSON: `http://localhost:3001/openapi.json`
+- **Backend B (Rust + Loco + Rig)**: `http://localhost:5150` | Swagger UI: `http://localhost:5150/docs` | OpenAPI JSON: `http://localhost:5150/openapi.json`
+
+### 4. Run Tests
+```bash
+cd example
+./scripts/test.sh all     # ontology registry check + TS & Rust tests
+./scripts/test.sh parity  # full dual-backend contract parity suite
 ```
 
 

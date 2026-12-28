@@ -1,0 +1,29 @@
+{
+  "version": "ont-v1.5.0",
+  "policy_version": "pol-v1.5.0",
+  "canonical_nouns": [
+    "Intent",
+    "SLA",
+    "RTM",
+    "TestSuite",
+    "ApprovalLedger",
+    "CodeArtifact",
+    "QAReport"
+  ],
+  "phase_allowed_slices": {
+    "S1": ["Intent", "SLA"],
+    "S2": ["Intent", "SLA", "RTM", "TestSuite"],
+    "S3": ["RTM", "TestSuite", "ApprovalLedger", "QAReport"],
+    "S4": ["RTM", "TestSuite", "CodeArtifact"],
+    "S5": ["SLA", "ApprovalLedger", "CodeArtifact", "QAReport"]
+  },
+  "governance": {
+    "seal_lifecycle": ["SEALED", "STALE", "RESEALED", "WAIVED"],
+    "quarantine_cap_ratio": 0.02,
+    "hold_statuses": ["HOLD_DELIVERY", "HOLD_OPS"],
+    "gate_decisions": ["APPROVE", "HOLD", "REJECT"],
+    "delivery_intent_modes": ["NEW", "ENHANCEMENT", "BUG_FIX"],
+    "cross_workflow_events": ["release_sealed", "change_requested"],
+    "decisions_ref": "docs/final-review/RIMORA-v1.5-Final-Review.md"
+  }
+}

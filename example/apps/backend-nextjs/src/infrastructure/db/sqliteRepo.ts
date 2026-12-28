@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { ApprovalRecord, RagChunk, RagSearchHit, SdlcThread, SwimlanePhase, Workflow } from "../../domain/entities";
@@ -5,8 +7,14 @@ import { IThreadRepository, IVectorRagRepository, IWorkflowRepository } from "..
 
 export const EMBEDDING_DIM = 64;
 
-const db = new Database("rimora_ts.sqlite");
+const dbPath =
+  process.env.RIMORA_DB_PATH ||
+  path.resolve(process.cwd(), "../../shared/data/rimora.sqlite");
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+const db = new Database(dbPath);
 db.pragma("journal_mode = WAL");
+db.pragma("busy_timeout = 5000");
 
 // Load native C sqlite-vec extension (vec0 virtual table + KNN MATCH support)
 sqliteVec.load(db);

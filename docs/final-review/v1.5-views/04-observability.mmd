@@ -1,0 +1,75 @@
+---
+title: RIMORA v1.5 — View 4: Observability, Model Gateway & Feedback Plane (D1–D8)
+---
+flowchart TD
+    %% View 4 of 4 — OTel-native BFF, ModelGw sole egress, D8 zero-payload, TraceReplay → PolicyVersionGate.
+    %% Companion views: 01-delivery.mmd · 02-ops.mmd · 03-platform.mmd
+    %% DEC-xx tags map to docs/reviews/final/RIMORA-v1.5-Final-Review.md §4
+
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef otelNode fill:#082f49,stroke:#22d3ee,color:#ecfeff
+    classDef bizNode fill:#365314,stroke:#a3e635,color:#f7fee7
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef extNode fill:#334155,stroke:#94a3b8,color:#e2e8f0
+    classDef noteStyle fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+
+    subgraph Agents["Callers (Views 1–3)"]
+        AllAgents["Every LLM Agent<br/>S1..S5 · PH01..PH08 · OntologyEvo · TraceReplay"]:::extNode
+        PlatformSvcs["Platform Services<br/>CtxBroker · SealIngest · PolicyEng · McpGw · ActionValidator<br/>SliceCompiler · OntologyEvo · OntPublish"]:::extNode
+        GateNorms["Gate Normalizers<br/>Gate1..3 · Shell · Emerg · Change"]:::extNode
+        T0aExt["T0a Checkpointer (View 3)"]:::extNode
+        SandboxOpsExt["ExecSandbox · Monitor · LiveOps"]:::extNode
+    end
+
+    subgraph ObsBff["Observability Plane — OpenTelemetry-Native in Next.js BFF (D1–D8)"]
+        ModelGw["Model Gateway / Token Interceptor (D4)<br/>SOLE model egress for every agent<br/>PII redaction · per-tenant HMAC hashes<br/>token accounting · cost attribution · routing + fallback + cache<br/>[DEC-11]"]:::gwNode
+        ContentVault[("Encrypted Redacted Content Vault<br/>SEPARATE store · short TTL<br/>break-glass RBAC + audit<br/>[DEC-11]")]:::ledgerNode
+        OtelSdk["OTel SDK in BFF (D1, D2)<br/>GenAI semconv + rimora.* + ont.* + policy_version<br/>[DEC-18]"]:::otelNode
+        GenAiProc["GenAiSpanProcessor (D3)<br/>canonical schema, dedupe key<br/>[DEC-18]"]:::otelNode
+        CostProc["TokenCostProcessor (D4)<br/>rimora.cost_usd from versioned PricingTable<br/>[DEC-18]"]:::otelNode
+        SqliteSpanStore[("SqliteSpanStore (D5)<br/>spans · append-only triggers<br/>buffered async writer<br/>[DEC-18]")]:::otelNode
+        BffOtlpRoute["BFF OTLP Ingest<br/>POST /api/otel/v1/traces<br/>auth + rate limit + payload cap<br/>[DEC-18]"]:::otelNode
+        TraceAdapter["AgentPrism TraceViewer (D6)<br/>openTelemetrySpanAdapter"]:::otelNode
+        CostDash["Cost & Ont Dashboards (D7)<br/>CostByPhase | ModelMix | SliceMiss | CacheHitRate | BreakerFreq"]:::bizNode
+        TraceReplay["TraceReplay (metadata-only)<br/>proposals → PolicyVersion Gate<br/>[DEC-12]"]:::bizNode
+        PricingTable["PricingTable (versioned, owned)<br/>[DEC-18]"]:::specNode
+        SigningKeys["SigningKeys (custodied, rotated)<br/>[DEC-18]"]:::specNode
+        SpanRetention["SpanRetention<br/>hot → rollup → archive · size cap<br/>[DEC-18]"]:::specNode
+        PolicyVersionGate{{"PolicyVersion Gate<br/>interrupt() → ApprovalLedger<br/>[DEC-12]"}}:::hitlGate
+    end
+
+    subgraph Targets["Approved Targets (Views 1 & 3)"]
+        PolicyEngExt["PolicyEng (View 3)"]:::extNode
+        OntEvoExt["OntologyEvo (View 3)"]:::extNode
+        BreakersExt["Breakers & CRBudgetGuard (Views 1–2)"]:::extNode
+        LedgerExt["ApprovalLedger (View 3)"]:::extNode
+        BudgetGuardExt["BudgetGuard (View 3)"]:::extNode
+    end
+
+    %% ----- flows -----
+    AllAgents -.->|"LLM call"| ModelGw
+    ModelGw -.- ContentVault
+    ModelGw -.->|"budget check / kill-switch"| BudgetGuardExt
+    ModelGw -->|"gen_ai spans + token attrs"| OtelSdk
+    PlatformSvcs -.->|"manual + ont spans"| OtelSdk
+    GateNorms -.->|"gate spans"| OtelSdk
+    T0aExt -.->|"graph spans"| OtelSdk
+    SandboxOpsExt -.->|"OTLP export"| BffOtlpRoute
+    OtelSdk --> GenAiProc --> CostProc --> SqliteSpanStore
+    BffOtlpRoute -->|"persistOtlpBatch"| SqliteSpanStore
+    SqliteSpanStore -->|"OTLP JSON"| TraceAdapter
+    SqliteSpanStore -->|"SQL aggregate"| CostDash
+    SqliteSpanStore -->|"SQL aggregate"| TraceReplay
+    TraceReplay -.->|"ALL proposals"| PolicyVersionGate
+    PolicyVersionGate -->|"approved policy_version"| PolicyEngExt
+    PolicyVersionGate -.->|"approved ont gap candidate"| OntEvoExt
+    PolicyVersionGate -.->|"approved threshold tuning"| BreakersExt
+    PolicyVersionGate -.->|"audit record"| LedgerExt
+    CostProc -.->|"pricing version"| PricingTable
+    SandboxOpsExt -.->|"signed report"| SigningKeys
+    SqliteSpanStore -.->|"retention policy"| SpanRetention
+
+    N1["D8 (restated) [DEC-11]: prompt/response content is NEVER written to span, log,<br/>analytics, checkpoint, or replay stores. Spans carry only token counts, model,<br/>cost_usd, per-tenant HMAC hashes, ont.version, ont.slice_hash, policy_version, and IDs."]:::noteStyle
+    ModelGw -.- N1
