@@ -1,0 +1,182 @@
+---
+title: RIMORA-v1.4-Rust-Backend-Unified-Ontology-TDD-RAG-StateGraph-OTelBFF
+---
+flowchart TD
+    %% ==========================================
+    %% STYLING
+    %% ==========================================
+    classDef uiNode fill:#0f172a,stroke:#38bdf8,color:#f0f9ff
+    classDef locoNode fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef rustCore fill:#431407,stroke:#f97316,color:#fff7ed
+    classDef rigAgent fill:#1e3a8a,stroke:#60a5fa,color:#eff6ff
+    classDef rigTool fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    classDef rigRag fill:#3b0764,stroke:#e879f9,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#5eead4,color:#f0fdfa
+    classDef govNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef hitlGate fill:#9a3412,stroke:#fdba74,color:#fff7ed
+    classDef storeNode fill:#1e293b,stroke:#94a3b8,color:#f1f5f9
+    classDef otelNode fill:#082f49,stroke:#22d3ee,color:#ecfeff
+    classDef bizNode fill:#365314,stroke:#a3e635,color:#f7fee7
+    classDef noteStyle fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+
+    %% ==========================================
+    %% 1. FRONTEND & OPERATOR UI (BROWSER)
+    %% ==========================================
+    subgraph UI["1. Browser UI Layer (Served by Loco)"]
+        ReactUI["React / TypeScript SPA<br/>AgentPrism TraceViewer (D6),<br/>Ontology Diffs, Cost/Slice Dash (D7)"]:::uiNode
+        HtmxUI["HTMX / SSR Operator Console<br/>HITL Gate Queue (G1/G2/G3/Shell/Emerg/CR)<br/>& ApprovalLedger Inspector"]:::uiNode
+    end
+
+    %% ==========================================
+    %% 2. RUST LOCO CONTROL PLANE / BFF
+    %% ==========================================
+    subgraph LocoBFF["2. Rust Loco Control Plane & BFF (Axum + SeaORM + Workers)"]
+        LocoRouter["Loco Axum Router & Auth<br/>RBAC / Tenant Context / Static Assets"]:::locoNode
+        LocoApi["Control Plane API & SSE<br/>POST /threads | /gates/:id/approve<br/>GET /streams/:thread_id (SSE)"]:::locoNode
+        LocoJobs["Loco Background Workers<br/>Async Phase Dispatch & Backfill Jobs"]:::locoNode
+        LocoOtlp["BFF OTLP Ingest Route<br/>POST /api/otel/v1/traces"]:::otelNode
+    end
+
+    %% ==========================================
+    %% 3. DURABLE STATEGRAPH & SDLC PHASES (OUTSIDE RIG)
+    %% ==========================================
+    subgraph DurShell["3. Durable StateGraph & SDLC Lifecycle (S1–S5)"]
+        GraphRunner["GraphRunner::step(thread_id, phase)<br/>T0a Checkpointer, Resume & Routing"]:::rustCore
+
+        subgraph Phases["SDLC Swimlanes (Dispatched Subgraphs)"]
+            S1["S1: Sponsorship & Charter<br/>PH01 Intake → PH02 Charter → Gate 1 → PH08 Closure"]:::storeNode
+            S2["S2: Design & Contract Authority (PH03)<br/>Design Lead, TddSpec, OntBind, Arch/Sec/Comp → Gate 2"]:::storeNode
+            S3["S3: Risk, Assurance & TDD QA (PH05)<br/>QaLead, Func/NonFunc QA, Defect/Hold Triage → Gate 3"]:::storeNode
+            S4["S4: TDD Wired Coding (PH04)<br/>RedGate → RepoExp → Coder → TamperGuard → ShellGate"]:::storeNode
+            S5["S5: Live Ops & Change (PH06/PH07)<br/>LiveOps, Monitor, Incident/Rollback, Hotfix, PIR, CR"]:::storeNode
+        end
+
+        GateInterrupt["GateInterrupt::wait()<br/>interrupt() → ApprovalLedger (W1)"]:::hitlGate
+        BreakerGuard["BreakerGuard (Rust)<br/>Code | QA | Defect | Ont | CR | Tuning"]:::govNode
+        SealTx["SealIngest::commit_sha256()<br/>Supersede / Tombstone / Shadow Swap"]:::govNode
+    end
+
+    %% ==========================================
+    %% 4. ENTERPRISE ONTOLOGY & POLICY LAYER
+    %% ==========================================
+    subgraph OntGuard["4. Enterprise Ontology & Policy-as-Code Layer"]
+        OntReg["OntologyRegistry&lt;vN&gt;<br/>Nouns, Links, Verbs, Owners, SoR & SHA-256"]:::ontNode
+        SliceComp["SliceCompiler::compile_slice()<br/>Scoped Subgraph + Preamble + Tool Filter"]:::ontNode
+        ActionVal["ActionValidator::check_verb()<br/>RBAC + Preconditions + Field Guards"]:::govNode
+        PolicyEng["Policy-as-Code Engine<br/>Authorizer.can() + Mutation/Shell Policies"]:::govNode
+        OntEvo["Self-Evolving Ontology Loop<br/>Observe Gaps → Propose Delta → Parent-vs-Candidate Eval"]:::ontNode
+        McpBridge["McpToolGateway (Rust)<br/>Phase Allowlists & Sandboxed Runner"]:::storeNode
+    end
+
+    %% ==========================================
+    %% 5. RIG-CORE EXECUTION & RAG RUNTIME
+    %% ==========================================
+    subgraph RigEngine["5. rig-core Execution & RAG Runtime (rimora-llm-adapter)"]
+        ModelGw["Model Gateway / CompletionModel (D4)<br/>PII Redaction (SLM), Token Vault, Cost,<br/>Routing, Fallback, Cache & Compression"]:::rigAgent
+
+        subgraph RigAgents["rig::agent & Extraction"]
+            SupAgents["AgentBuilder (S1–S5 Supervisors)<br/>.preamble(slice) .context() .tool()"]:::rigAgent
+            ExecAgents["Agents (PH03/PH04/PH05/PH07)<br/>Coder, RepoExp, QaLead, IncTriage"]:::rigAgent
+            Extractor["Extractor&lt;GateVerdict | Defect | OntDelta&gt;<br/>Typed JSON Schema Parsing"]:::rigTool
+        end
+
+        subgraph RigTools["rig::tool::Tool Adapters"]
+            ToolSet["ToolSet / dynamic_tools()<br/>Scoped per Phase & Ont Slice"]:::rigTool
+            ToolTrait["impl Tool for TypedOntologyAction<br/>Thin adapter → ActionValidator"]:::rigTool
+        end
+
+        subgraph RigRag["rig::embeddings & Hybrid Retrieval"]
+            CtxBroker["Context Broker (RBAC + Budget)<br/>lineage | semantic | ontology | both"]:::govNode
+            EmbedModel["EmbeddingsModel::embed_text()"]:::rigRag
+            VecIdx["VectorStoreIndex (T2 Adapter)<br/>BM25 + sqlite-vec + RRF"]:::rigRag
+            GraphQuery["GraphRAG Lineage (W5)<br/>Recursive CTEs over T3"]:::ontNode
+        end
+    end
+
+    %% ==========================================
+    %% 6. TIERED STORAGE & OTEL OBSERVABILITY (D1–D8)
+    %% ==========================================
+    subgraph StorageOtel["6. Tiered Memory, Governance Stores & OTel Plane"]
+        T0a["T0a: Graph Checkpointer<br/>thread_id, node outputs, interrupts"]:::storeNode
+        T0b["T0b: Governance State (W4) & ApprovalLedger<br/>breaker_counters, seal_hashes, ont_versions"]:::storeNode
+        T1["T1: Per-Thread Working Set<br/>retrieved chunks & ont slices"]:::rigRag
+        T2["T2: Tenant-Scoped Index<br/>chunks + FTS5 + vec_chunks"]:::rigRag
+        T3["T3: Lineage & Ontology Store<br/>rtm_nodes, test_links, commit_edges, ont_types"]:::ontNode
+        T4["T4: Cold Archive & Tombstones<br/>Superseded Seals & Ont vN-1"]:::storeNode
+
+        OtelPipe["tracing + OTel SDK (D1–D4)<br/>GenAiSpanProcessor → TokenCostProcessor"]:::otelNode
+        SpanStore["SqliteSpanStore (D5)<br/>Append-only OTLP JSON spans"]:::otelNode
+        EvalFeed["EvalReview & Replay Feed (D7)<br/>SQL Aggregates → Policy / Ont / Breaker Proposals"]:::bizNode
+    end
+
+    %% ==========================================
+    %% WIRING: UI <-> LOCO <-> GRAPH RUNNER
+    %% ==========================================
+    ReactUI <-->|"REST / SSE / Traces"| LocoRouter
+    HtmxUI <-->|"HTMX Forms / Approvals"| LocoRouter
+    LocoRouter --> LocoApi
+    LocoRouter --> LocoOtlp
+    LocoApi -->|"enqueue phase / resume"| LocoJobs
+    LocoJobs -->|"dispatch"| GraphRunner
+    LocoApi -.->|"HITL decision"| GateInterrupt
+    LocoApi <-->|"query ledger / spans"| T0b
+    LocoApi <-->|"OTLP JSON / SQL"| SpanStore
+
+    %% ==========================================
+    %% WIRING: STATEGRAPH & PHASES
+    %% ==========================================
+    GraphRunner <--> T0a
+    GraphRunner --> S1 & S2 & S3 & S4 & S5
+    S1 --> S2 --> S3 --> S4 --> S3 --> S5 --> S1
+    S1 & S2 & S3 & S4 & S5 -->|"HITL gate"| GateInterrupt
+    GateInterrupt -.->|"signed record"| T0b
+    S3 & S4 & S5 -->|"limit / tamper / drift"| BreakerGuard
+    BreakerGuard -->|"counter_inc"| T0b
+    S1 & S2 & S3 & S4 & S5 -->|"seal artifact + ont_v"| SealTx
+    SealTx -->|"seal_hash"| T0b
+    SealTx -->|"upsert / index / lineage / tombstone"| T1 & T2 & T3 & T4
+
+    %% ==========================================
+    %% WIRING: ONTOLOGY, POLICY & RIG EXECUTION
+    %% ==========================================
+    GraphRunner -->|"compile phase context"| SliceComp
+    OntReg <--> SliceComp
+    OntReg -.->|"persist vN"| T3
+    SliceComp -->|"scoped preamble + tools"| SupAgents & ExecAgents
+    SupAgents & ExecAgents <-->|"context query"| CtxBroker
+    CtxBroker <--> T1
+    CtxBroker -->|"semantic"| VecIdx
+    CtxBroker -->|"lineage"| GraphQuery
+    EmbedModel --> VecIdx
+    VecIdx <--> T2
+    T4 -.->|"cold fallback"| VecIdx
+    GraphQuery <--> T3
+
+    SupAgents & ExecAgents -->|"completion / stream"| ModelGw
+    ModelGw -->|"structured output"| Extractor
+    Extractor -->|"verdict / defect / ont_delta"| GraphRunner
+
+    ExecAgents -->|"ToolCall { name, args }"| ToolSet --> ToolTrait
+    ToolTrait -->|"validate verb"| ActionVal
+    ActionVal -.-> PolicyEng
+    ActionVal -->|"DENIED"| BreakerGuard
+    ActionVal -->|"ALLOWED"| McpBridge
+
+    S5 -.->|"gap signals / PIR delta"| OntEvo
+    EvalFeed -.->|"ont gap candidate"| OntEvo
+    OntEvo -->|"candidate eval → Gate 2"| GateInterrupt
+    OntEvo --> BreakerGuard
+
+    %% ==========================================
+    %% WIRING: OTEL OBSERVABILITY (D1–D8)
+    %% ==========================================
+    ModelGw -.->|"gen_ai spans + cost"| OtelPipe
+    ActionVal & SliceComp & SealTx & PolicyEng & McpBridge & CtxBroker -.->|"manual + ont.* spans"| OtelPipe
+    OtelPipe --> SpanStore
+    LocoOtlp -->|"persistOtlpBatch"| SpanStore
+    SpanStore -->|"SQL aggregates"| EvalFeed
+    EvalFeed -.->|"human-approved policy / threshold tuning"| PolicyEng
+    EvalFeed -.->|"breaker tuning"| BreakerGuard
+
+    N1["D8: Prompt/response content NEVER leaves Model Gateway.<br/>Spans carry only: gen_ai.usage.*, gen_ai.request.model, rimora.cost_usd,<br/>prompt/response hashes, ont.version, ont.slice_hash, tenant/phase IDs.<br/>No PII. No IP."]:::noteStyle
+    ModelGw -.- N1

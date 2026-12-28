@@ -1,0 +1,11 @@
+{
+  "name": "@rimora/contract-parity-tests",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test verify-parity.mjs",
+    "test:ts-only": "RIMORA_TARGETS=nextjs node --test verify-parity.mjs",
+    "test:rust-only": "RIMORA_TARGETS=rust node --test verify-parity.mjs"
+  }
+}

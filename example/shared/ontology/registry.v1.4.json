@@ -1,0 +1,26 @@
+{
+  "version": "ont-v1.4.0",
+  "nouns": {
+    "Intent": { "owner": "S1-PMO", "sor": "jira_epics", "fields": ["id", "mode", "summary"] },
+    "SLA": { "owner": "S1-PMO", "sor": "service_catalog", "fields": ["p99_ms", "availability_pct"] },
+    "RTM": { "owner": "S2-Design", "sor": "t3_lineage_store", "fields": ["req_id", "test_ids", "adr_ref"] },
+    "TestSuite": { "owner": "S2-TDD", "sor": "git_tests_ro", "fields": ["suite_id", "sha256", "seal_status"] },
+    "ApprovalLedger": { "owner": "S3-Gov", "sor": "approval_ledger", "fields": ["gate_id", "approver", "artifact_sha256"] },
+    "CodeArtifact": { "owner": "S4-Delivery", "sor": "git_main", "fields": ["commit_sha", "test_report_id"] },
+    "QAReport": { "owner": "S3-QA", "sor": "t3_lineage_store", "fields": ["report_id", "crit_defects", "hash_match"] }
+  },
+  "phase_allowed_slices": {
+    "S1": ["Intent", "SLA"],
+    "S2": ["Intent", "SLA", "RTM", "TestSuite"],
+    "S3": ["RTM", "TestSuite", "ApprovalLedger", "QAReport"],
+    "S4": ["RTM", "TestSuite", "CodeArtifact"],
+    "S5": ["SLA", "ApprovalLedger", "CodeArtifact", "QAReport"]
+  },
+  "verbs": {
+    "draft_charter": { "allowed_phases": ["S1"], "requires_nouns": ["Intent", "SLA"], "mutates": ["Intent", "SLA"] },
+    "author_tdd_contract": { "allowed_phases": ["S2"], "requires_nouns": ["RTM", "TestSuite"], "mutates": ["RTM", "TestSuite"] },
+    "seal_gate": { "allowed_phases": ["S1", "S3", "S4", "S5"], "requires_nouns": ["ApprovalLedger"], "mutates": ["ApprovalLedger"] },
+    "implement_code": { "allowed_phases": ["S4"], "requires_nouns": ["CodeArtifact"], "mutates": ["CodeArtifact"], "forbidden_mutations": ["TestSuite"] },
+    "verify_qa": { "allowed_phases": ["S3"], "requires_nouns": ["QAReport"], "mutates": ["QAReport"] }
+  }
+}

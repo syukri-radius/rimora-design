@@ -1,0 +1,104 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "RIMORA v1.4 Enterprise Multi-Agent SDLC API (Unified Contract v2)",
+    "version": "1.4.0",
+    "description": "Shared JSON & SSE OpenAPI 3.0.3 specification implemented identically by Backend A (Next.js + LangGraph + DeepAgents + sqlite-vec) and Backend B (Rust + Loco + Rig + sqlite-vec), protected by Enterprise Ontology Slice Validation Middleware."
+  },
+  "paths": {
+    "/api/v1/workflows": {
+      "get": {
+        "summary": "List saved @xyflow/react StateGraph workflows",
+        "responses": { "200": { "description": "Workflow list envelope" } }
+      },
+      "post": {
+        "summary": "Save @xyflow/react StateGraph (validated by Ontology Slice Middleware)",
+        "responses": {
+          "201": { "description": "Created/Updated Workflow" },
+          "422": { "description": "Ontology Slice Violation (ONTOLOGY_SLICE_FORBIDDEN)" }
+        }
+      }
+    },
+    "/api/v1/threads": {
+      "post": {
+        "summary": "Start SDLC multi-agent execution thread with sqlite-vec semantic RAG context",
+        "responses": {
+          "201": { "description": "Thread started / paused at HITL Gate" },
+          "422": { "description": "Ontology Slice or Action Precondition Violation" }
+        }
+      }
+    },
+    "/api/v1/threads/{id}/approve": {
+      "post": {
+        "summary": "Approve or Reject paused HITL gate and record immutable SHA-256 seal",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Thread resumed or rejected" } }
+      }
+    },
+    "/api/v1/threads/{id}/stream": {
+      "get": {
+        "summary": "Server-Sent Events (SSE) real-time node transitions, sqlite-vec slice hits, and token stream",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": {
+            "description": "SSE stream (text/event-stream) emitting SseThreadEvent frames",
+            "content": {
+              "text/event-stream": {
+                "schema": { "$ref": "#/components/schemas/SseThreadEvent" }
+              }
+            }
+          },
+          "404": { "description": "Thread not found" }
+        }
+      }
+    },
+    "/api/v1/rag/chunks": {
+      "post": {
+        "summary": "Index an ontology-tagged SDLC document chunk into SQLite vec0 (sqlite-vec)",
+        "responses": {
+          "201": { "description": "Vector indexed in vec0 virtual table" },
+          "422": { "description": "Invalid Ontology Noun or Phase Slice" }
+        }
+      }
+    },
+    "/api/v1/rag/search": {
+      "post": {
+        "summary": "KNN vector similarity search over sqlite-vec vec0 scoped by Ontology Slice",
+        "responses": {
+          "200": { "description": "Top-K matching chunks with L2 distance" },
+          "422": { "description": "Invalid Ontology Noun or Phase Slice" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SseThreadEvent": {
+        "type": "object",
+        "required": ["event_type", "thread_id", "node_id", "phase", "timestamp"],
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "enum": ["snapshot", "node_start", "rag_slice", "token_delta", "hitl_interrupt", "node_complete", "thread_complete"]
+          },
+          "thread_id": { "type": "string" },
+          "node_id": { "type": "string" },
+          "phase": { "type": "string" },
+          "status": { "type": "string" },
+          "delta": { "type": "string" },
+          "ontology_version": { "type": "string" },
+          "timestamp": { "type": "string" }
+        }
+      },
+      "OntologyErrorEnvelope": {
+        "type": "object",
+        "required": ["error", "code", "ontology_version"],
+        "properties": {
+          "error": { "type": "string" },
+          "code": { "type": "string", "example": "ONTOLOGY_SLICE_FORBIDDEN" },
+          "ontology_version": { "type": "string", "example": "ont-v1.4.0" }
+        }
+      }
+    }
+  }
+}
