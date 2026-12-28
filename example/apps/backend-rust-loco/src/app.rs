@@ -5,13 +5,22 @@ use loco_rs::{
     bgworker::Queue,
     boot::{create_app, BootResult, StartMode},
     controller::AppRoutes,
-    db::NoOpMigrator,
     environment::Environment,
     task::Tasks,
     Result,
 };
+use sea_orm_migration::{MigrationTrait, MigratorTrait};
 use std::path::Path;
 use std::sync::Arc;
+
+struct EmptyMigrator;
+
+#[async_trait]
+impl MigratorTrait for EmptyMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![]
+    }
+}
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 

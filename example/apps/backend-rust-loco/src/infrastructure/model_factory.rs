@@ -1,3 +1,4 @@
+use rig_core::client::ProviderClient;
 use rig_core::providers::openai;
 
 use crate::domain::entities::NodeKind;
@@ -70,9 +71,12 @@ pub fn resolve_model_config(node_kind: &NodeKind) -> ModelConfig {
 
 pub fn build_openai_compat_client(cfg: &ModelConfig) -> Option<openai::Client> {
     let api_key = cfg.api_key.as_deref()?;
-    let client = match cfg.base_url.as_deref() {
-        Some(url) => openai::Client::from_url(api_key, url),
-        None => openai::Client::from_env(),
-    };
-    Some(client)
+    match cfg.base_url.as_deref() {
+        Some(url) => openai::Client::builder()
+            .api_key(api_key)
+            .base_url(url)
+            .build()
+            .ok(),
+        None => Some(openai::Client::from_env()),
+    }
 }

@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
+use rig_core::client::CompletionClient;
 use rig_core::completion::Prompt;
 use std::sync::Arc;
 
