@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use rig::completion::Prompt;
+use rig_core::completion::Prompt;
 use std::sync::Arc;
 
 use crate::application::ports::{EmbeddingProvider, MultiAgentEngine, ThreadStreamBus};

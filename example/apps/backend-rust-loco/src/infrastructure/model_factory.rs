@@ -1,4 +1,4 @@
-use rig::providers::openai;
+use rig_core::providers::openai;
 
 use crate::domain::entities::NodeKind;
 

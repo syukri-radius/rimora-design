@@ -2,13 +2,15 @@ use async_trait::async_trait;
 use axum::{middleware, Router as AxumRouter};
 use loco_rs::{
     app::{AppContext, Hooks},
+    bgworker::Queue,
     boot::{create_app, BootResult, StartMode},
     controller::AppRoutes,
+    db::NoOpMigrator,
     environment::Environment,
     task::Tasks,
-    worker::Processor,
     Result,
 };
+use std::path::Path;
 use std::sync::Arc;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
@@ -32,7 +34,7 @@ impl Hooks for App {
     }
 
     async fn boot(mode: StartMode, environment: &Environment, config: loco_rs::config::Config) -> Result<BootResult> {
-        create_app::<Self>(mode, environment, config).await
+        create_app::<Self, NoOpMigrator>(mode, environment, config).await
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
@@ -73,7 +75,13 @@ impl Hooks for App {
     }
 
     fn register_tasks(_tasks: &mut Tasks) {}
-    fn connect_workers(_p: &mut Processor, _ctx: &AppContext) -> Result<()> {
+    async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
+        Ok(())
+    }
+    async fn truncate(_ctx: &AppContext) -> Result<()> {
+        Ok(())
+    }
+    async fn seed(_ctx: &AppContext, _path: &Path) -> Result<()> {
         Ok(())
     }
 }
