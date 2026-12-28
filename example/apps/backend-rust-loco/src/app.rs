@@ -13,7 +13,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait};
 use std::path::Path;
 use std::sync::Arc;
 
-struct EmptyMigrator;
+pub struct EmptyMigrator;
 
 #[async_trait]
 impl MigratorTrait for EmptyMigrator {
@@ -43,7 +43,7 @@ impl Hooks for App {
     }
 
     async fn boot(mode: StartMode, environment: &Environment, config: loco_rs::config::Config) -> Result<BootResult> {
-        create_app::<Self, NoOpMigrator>(mode, environment, config).await
+        create_app::<Self, EmptyMigrator>(mode, environment, config).await
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {

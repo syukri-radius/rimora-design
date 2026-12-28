@@ -1,0 +1,8 @@
+example/apps/frontend-web/node_modules
+example/apps/backend-nextjs/node_modules
+example/apps/backend-nextjs/.next
+example/apps/frontend-web/.next
+example/apps/backend-rust-loco/target
+example/tests/e2e/node_modules
+example/tests/e2e/playwright-report
+example/tests/contract-parity/node_modules

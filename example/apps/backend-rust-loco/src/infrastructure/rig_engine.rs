@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use rig_core::client::CompletionClient;
-use rig_core::completion::Prompt;
+use rig_core::completion::{AssistantContent, CompletionRequest};
 use std::sync::Arc;
 
 use crate::application::ports::{EmbeddingProvider, MultiAgentEngine, ThreadStreamBus};
@@ -108,18 +107,26 @@ impl RigSdlcEngine {
             return Ok(text);
         };
 
-        let agent = client
-            .agent(&model_cfg.model)
-            .preamble(&format!(
+        let model = client.completion(&model_cfg.model);
+        let request = CompletionRequest::new(intent)
+            .preamble(format!(
                 "You are RIMORA {} ({}, provider={}, model={}). Scoped Enterprise Ontology Slice: [{}]. Retrieved sqlite-vec context: {}. Produce a concise SDLC artifact.",
                 node.data.phase, node.data.label, model_cfg.provider, model_cfg.model, slice, rag_ctx
-            ))
-            .build();
+            ));
 
-        let out = agent
-            .prompt(intent)
+        let response = model
+            .call(request)
             .await
             .map_err(|e| DomainError::Infra(format!("Rig prompt error: {e}")))?;
+        let out = response
+            .choice
+            .iter()
+            .filter_map(|block| match block {
+                AssistantContent::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("");
 
         let preview: String = out.chars().take(160).collect();
         self.emit(
