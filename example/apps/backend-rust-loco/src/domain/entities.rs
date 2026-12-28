@@ -14,17 +14,38 @@ pub enum NodeKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DeliveryIntentMode {
+    New,
+    Enhancement,
+    BugFix,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SealStatus {
+    Sealed,
+    Stale,
+    Resealed,
+    Waived,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ThreadStatus {
     Running,
     WaitingApproval,
+    HoldDelivery,
+    HoldOps,
     Completed,
     Rejected,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum GateDecision {
     Approve,
+    Hold,
     Reject,
 }
 
@@ -80,6 +101,44 @@ pub struct SdlcThread {
     pub updated_at: String,
 }
 
+/// DEC-01: Canonical manifest bound to every HITL approval via request_hash.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GateRequestManifest {
+    pub gate_id: String,
+    pub thread_id: String,
+    pub ontology_version: String,
+    pub policy_version: String,
+    pub artifact_sha256: String,
+    pub request_hash: String,
+    pub created_at: String,
+}
+
+/// DEC-06: Structured hold record persisted in governance state (T0b).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HoldRecord {
+    pub origin_gate: String,
+    pub origin_workflow: String,
+    pub reason_code: String,
+    pub invalidation_set: Vec<String>,
+    pub allowed_resume_targets: Vec<String>,
+    pub retry_budget: u32,
+    pub sla_due: String,
+    pub opened_at: String,
+}
+
+/// DEC-07: Idempotent cross-workflow event emitted on Gate 3 seal.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReleaseSealedEvent {
+    pub event_type: String,
+    pub idempotency_key: String,
+    pub release_id: String,
+    pub seal_hash: String,
+    pub parent_run_id: String,
+    pub ontology_version: String,
+    pub emitted_at: String,
+}
+
+/// DEC-10: ApprovalLedger entry with signature/role/request_hash verification fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApprovalRecord {
     pub id: String,

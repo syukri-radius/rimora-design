@@ -27,7 +27,29 @@ export interface WorkflowGraphDto {
   }>;
 }
 
-export type ThreadStatus = "RUNNING" | "WAITING_APPROVAL" | "COMPLETED" | "REJECTED";
+export type SealStatus = "SEALED" | "STALE" | "RESEALED" | "WAIVED";
+export type GateDecision = "APPROVE" | "HOLD" | "REJECT";
+export type DeliveryIntentMode = "NEW" | "ENHANCEMENT" | "BUG_FIX";
+
+export type ThreadStatus =
+  | "RUNNING"
+  | "WAITING_APPROVAL"
+  | "HOLD_DELIVERY"
+  | "HOLD_OPS"
+  | "COMPLETED"
+  | "REJECTED"
+  | "CANCELLED";
+
+export interface HoldRecordDto {
+  origin_gate: string;
+  origin_workflow: "DELIVERY" | "OPS";
+  reason_code: string;
+  invalidation_set: string[];
+  allowed_resume_targets: string[];
+  retry_budget: number;
+  sla_due: string;
+  opened_at: string;
+}
 
 export interface RagMatchDto {
   chunk_id: string;

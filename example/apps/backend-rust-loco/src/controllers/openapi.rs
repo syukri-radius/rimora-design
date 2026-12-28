@@ -5,9 +5,9 @@ use crate::domain::entities::*;
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "RIMORA v1.4 SDLC Assistant API (Rust + Loco + Rig + sqlite-vec + SSE)",
-        version = "1.4.0",
-        description = "Clean Architecture JSON & SSE API Contract with sqlite-vec (vec0) KNN search and Ontology Slice Axum Middleware."
+        title = "RIMORA v1.5 SDLC Assistant API (Rust + Loco + Rig + sqlite-vec + SSE)",
+        version = "1.5.0",
+        description = "Clean Architecture JSON & SSE API Contract with OpenCode Go AI API model routing, sqlite-vec (vec0) KNN search, Ontology Slice Axum Middleware, and v1.5 governance (GateRequest, SealLifecycle, HoldRecord, release_sealed)."
     ),
     paths(
         workflows::list_workflows,
@@ -20,7 +20,9 @@ use crate::domain::entities::*;
     ),
     components(schemas(
         Workflow, WorkflowNode, WorkflowEdge, Position, NodeData, NodeKind,
-        SdlcThread, ThreadStatus, GateDecision, RagChunk, RagSearchHit,
+        SdlcThread, ThreadStatus, GateDecision, DeliveryIntentMode, SealStatus,
+        GateRequestManifest, HoldRecord, ReleaseSealedEvent,
+        RagChunk, RagSearchHit,
         SseEventType, SseThreadEvent,
         workflows::SaveWorkflowRequest,
         threads::StartThreadRequest,

@@ -1,5 +1,4 @@
 use chrono::Utc;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -9,7 +8,10 @@ use crate::domain::entities::{
     ApprovalRecord, GateDecision, RagChunk, RagSearchHit, SdlcThread, ThreadStatus, Workflow,
     WorkflowEdge, WorkflowNode,
 };
-use crate::domain::ontology::{OntologySlicePolicy, ONTOLOGY_VERSION};
+use crate::domain::governance::{
+    build_gate_request_manifest, create_hold_record, create_release_sealed_event,
+};
+use crate::domain::ontology::{OntologySlicePolicy, ONTOLOGY_VERSION, POLICY_VERSION};
 use crate::domain::repositories::{
     DomainError, ThreadRepository, VectorRagRepository, WorkflowRepository,
 };
@@ -155,8 +157,13 @@ impl SdlcOrchestrationUseCases {
             .await?
             .ok_or_else(|| DomainError::NotFound(format!("Workflow {}", thread.workflow_id)))?;
 
-        let serialized = serde_json::to_vec(&thread.artifacts).unwrap_or_default();
-        let seal_hash = hex::encode(Sha256::digest(&serialized));
+        let manifest = build_gate_request_manifest(
+            &thread.current_node_id,
+            &thread.id,
+            &thread.artifacts,
+            &thread.ontology_version,
+            POLICY_VERSION,
+        );
 
         let record = ApprovalRecord {
             id: Uuid::new_v4().to_string(),
@@ -164,20 +171,70 @@ impl SdlcOrchestrationUseCases {
             gate_node_id: thread.current_node_id.clone(),
             approver,
             decision: decision.clone(),
-            comment,
-            artifact_sha256: seal_hash.clone(),
+            comment: comment.clone(),
+            artifact_sha256: manifest.artifact_sha256.clone(),
             created_at: Utc::now().to_rfc3339(),
         };
         self.thread_repo.record_approval(&record).await?;
 
-        if decision == GateDecision::Reject {
-            thread.status = ThreadStatus::Rejected;
+        if decision == GateDecision::Hold {
+            let reason = if comment.is_empty() {
+                "HITL_HOLD"
+            } else {
+                &comment
+            };
+            let hold = create_hold_record(
+                &thread.current_node_id,
+                "DELIVERY",
+                reason,
+                vec![thread.current_node_id.clone()],
+                3,
+                24,
+            );
+            thread.status = ThreadStatus::HoldDelivery;
+            thread.artifacts.insert(
+                "hold_record_json".into(),
+                serde_json::to_string(&hold).unwrap_or_default(),
+            );
+            thread
+                .artifacts
+                .insert("gate_request_hash".into(), manifest.request_hash);
             thread.updated_at = Utc::now().to_rfc3339();
             return self.thread_repo.save(&thread).await;
         }
 
-        thread.artifacts.insert("gate_seal_sha256".into(), seal_hash);
-        let resumed = self.engine.resume_after_approval(&wf, thread).await?;
+        if decision == GateDecision::Reject {
+            thread.status = ThreadStatus::Rejected;
+            thread
+                .artifacts
+                .insert("gate_request_hash".into(), manifest.request_hash);
+            thread.updated_at = Utc::now().to_rfc3339();
+            return self.thread_repo.save(&thread).await;
+        }
+
+        thread
+            .artifacts
+            .insert("gate_seal_sha256".into(), manifest.artifact_sha256.clone());
+        thread
+            .artifacts
+            .insert("gate_request_hash".into(), manifest.request_hash);
+        thread.artifacts.insert("seal_status".into(), "SEALED".into());
+        thread
+            .artifacts
+            .insert("policy_version".into(), POLICY_VERSION.into());
+        let mut resumed = self.engine.resume_after_approval(&wf, thread).await?;
+        if resumed.status == ThreadStatus::Completed {
+            let release_event = create_release_sealed_event(
+                &resumed.id,
+                &manifest.artifact_sha256,
+                &resumed.id,
+                &resumed.ontology_version,
+            );
+            resumed.artifacts.insert(
+                "release_sealed_event_json".into(),
+                serde_json::to_string(&release_event).unwrap_or_default(),
+            );
+        }
         self.thread_repo.save(&resumed).await
     }
 }

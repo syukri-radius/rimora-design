@@ -25,16 +25,27 @@ impl SqliteStore {
             sqlite3_auto_extension(Some(std::mem::transmute(sqlite3_vec_init as *const ())));
         }
 
-        let clean_path = db_path
-            .trim_start_matches("sqlite://")
-            .split('?')
-            .next()
-            .unwrap_or("rimora_rust.sqlite");
+        let default_path = "../../shared/data/rimora.sqlite";
+        let env_path = std::env::var("RIMORA_DB_PATH").ok().filter(|s| !s.is_empty());
+        let clean_path = env_path.as_deref().unwrap_or_else(|| {
+            db_path
+                .trim_start_matches("sqlite://")
+                .split('?')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_path)
+        });
+        if let Some(parent) = std::path::Path::new(clean_path).parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
 
         let conn = Connection::open(clean_path).map_err(|e| DomainError::Infra(e.to_string()))?;
         conn.execute_batch(
             r#"
             PRAGMA journal_mode = WAL;
+            PRAGMA busy_timeout = 5000;
 
             CREATE TABLE IF NOT EXISTS workflows (
                 id TEXT PRIMARY KEY,

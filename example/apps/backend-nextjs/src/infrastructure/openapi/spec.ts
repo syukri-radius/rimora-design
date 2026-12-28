@@ -1,10 +1,10 @@
 export const OPENAPI_SPEC = {
   openapi: "3.0.3",
   info: {
-    title: "RIMORA v1.4 SDLC Assistant API (Next.js + LangGraph + DeepAgents + sqlite-vec)",
-    version: "1.4.0",
+    title: "RIMORA v1.5 SDLC Assistant API (Next.js + LangGraph + DeepAgents + sqlite-vec)",
+    version: "1.5.0",
     description:
-      "Clean Architecture JSON API Contract with sqlite-vec (vec0) KNN search and Ontology Slice Validation Middleware.",
+      "Clean Architecture JSON & SSE API Contract with OpenCode Go AI API model routing, sqlite-vec (vec0) KNN search, Ontology Slice Validation Middleware, and v1.5 governance (GateRequest, SealLifecycle, HoldRecord, release_sealed).",
   },
   components: {
     parameters: {

@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use rig::completion::Prompt;
-use rig::providers::openai;
 use std::sync::Arc;
 
 use crate::application::ports::{EmbeddingProvider, MultiAgentEngine, ThreadStreamBus};
@@ -10,6 +9,7 @@ use crate::domain::entities::{
 };
 use crate::domain::ontology::{OntologySlicePolicy, ONTOLOGY_VERSION};
 use crate::domain::repositories::{DomainError, VectorRagRepository};
+use crate::infrastructure::model_factory::{build_openai_compat_client, resolve_model_config};
 
 pub struct RigSdlcEngine {
     vector_repo: Arc<dyn VectorRagRepository>,
@@ -88,9 +88,10 @@ impl RigSdlcEngine {
         };
 
         let slice = node.data.ontology_slice.join(", ");
-        if std::env::var("OPENAI_API_KEY").is_err() {
+        let model_cfg = resolve_model_config(&node.data.kind);
+        let Some(client) = build_openai_compat_client(&model_cfg) else {
             let text = format!(
-                "[Rust Loco + Rig + sqlite-vec] Phase={} ({:?}) | Slice=[{}] | Vec0Context=({}) | Intent="{}"",
+                "[Rust Loco + Rig + sqlite-vec | offline] Phase={} ({:?}) | Slice=[{}] | Vec0Context=({}) | Intent=\"{}\"",
                 node.data.phase, node.data.kind, slice, rag_ctx, intent
             );
             for tok in text.split_whitespace().take(12) {
@@ -104,14 +105,13 @@ impl RigSdlcEngine {
                 );
             }
             return Ok(text);
-        }
+        };
 
-        let client = openai::Client::from_env();
         let agent = client
-            .agent("gpt-4o-mini")
+            .agent(&model_cfg.model)
             .preamble(&format!(
-                "You are RIMORA {} ({}). Scoped Enterprise Ontology Slice: [{}]. Retrieved sqlite-vec context: {}. Produce a concise SDLC artifact.",
-                node.data.phase, node.data.label, slice, rag_ctx
+                "You are RIMORA {} ({}, provider={}, model={}). Scoped Enterprise Ontology Slice: [{}]. Retrieved sqlite-vec context: {}. Produce a concise SDLC artifact.",
+                node.data.phase, node.data.label, model_cfg.provider, model_cfg.model, slice, rag_ctx
             ))
             .build();
 

@@ -1,7 +1,9 @@
 use crate::domain::entities::{NodeKind, WorkflowNode};
 use crate::domain::repositories::DomainError;
 
-pub const ONTOLOGY_VERSION: &str = "ont-v1.4.0";
+pub const ONTOLOGY_VERSION: &str = "ont-v1.5.0";
+pub const POLICY_VERSION: &str = "pol-v1.5.0";
+pub const QUARANTINE_CAP_RATIO: f64 = 0.02;
 
 const CANONICAL_NOUNS: &[&str] = &[
     "Intent",

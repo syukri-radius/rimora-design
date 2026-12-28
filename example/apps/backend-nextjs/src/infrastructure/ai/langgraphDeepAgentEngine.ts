@@ -1,10 +1,10 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
-import { ChatOpenAI } from "@langchain/openai";
 import { createDeepAgent } from "deepagents";
 import { IEmbeddingProvider, IMultiAgentEngine, IThreadStreamBus } from "../../application/ports";
 import { SdlcThread, ThreadStatus, Workflow, WorkflowNode } from "../../domain/entities";
 import { ONTOLOGY_VERSION, OntologySlicePolicy } from "../../domain/ontology";
 import { IVectorRagRepository } from "../../domain/repositories";
+import { createChatModel } from "./modelFactory";
 
 const GraphState = Annotation.Root({
   intent: Annotation<string>(),
@@ -140,8 +140,9 @@ export class LangGraphDeepAgentEngine implements IMultiAgentEngine {
       `sqlite-vec slice [${node.data.ontologySlice.join(",")}] -> ${hits.length} match(es)`
     );
 
-    if (!process.env.OPENAI_API_KEY) {
-      const text = `[LangGraph + DeepAgents + sqlite-vec] Phase=${node.data.phase} (${node.data.kind}) | Slice=[${node.data.ontologySlice.join(",")}] | Vec0Context=(${ragContext}) | Intent="${intent}"`;
+    const { config, llm } = createChatModel(node.data.kind, node.data.kind !== "tdd_coder");
+    if (!llm) {
+      const text = `[LangGraph + DeepAgents + sqlite-vec | offline] Phase=${node.data.phase} (${node.data.kind}) | Slice=[${node.data.ontologySlice.join(",")}] | Vec0Context=(${ragContext}) | Intent="${intent}"`;
       for (const token of text.split(" ").slice(0, 12)) {
         this.emit(threadId, node.id, node.data.phase, "RUNNING", "token_delta", token + " ");
       }
@@ -150,8 +151,8 @@ export class LangGraphDeepAgentEngine implements IMultiAgentEngine {
 
     if (node.data.kind === "tdd_coder") {
       const coderHarness = createDeepAgent({
-        model: new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0 }),
-        systemPrompt: `You are RIMORA PH04 TDD Coder Agent. Allowed Ontology Slice: [${node.data.ontologySlice.join(", ")}]. Retrieved sqlite-vec context: ${ragContext}. Produce concise TDD code plan.`,
+        model: llm,
+        systemPrompt: `You are RIMORA PH04 TDD Coder Agent (provider=${config.provider}, model=${config.model}). Allowed Ontology Slice: [${node.data.ontologySlice.join(", ")}]. Retrieved sqlite-vec context: ${ragContext}. Produce concise TDD code plan.`,
       });
       const res = await coderHarness.invoke({
         messages: [{ role: "user", content: intent }],
@@ -162,10 +163,9 @@ export class LangGraphDeepAgentEngine implements IMultiAgentEngine {
       return out;
     }
 
-    const llm = new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0, streaming: true });
     let assembled = "";
     const stream = await llm.stream(
-      `[RIMORA ${node.data.phase} - ${node.data.label}] OntologySlice=[${node.data.ontologySlice.join(",")}]. sqlite-vec context: ${ragContext}. Task: ${intent}`
+      `[RIMORA ${node.data.phase} - ${node.data.label} | ${config.provider}:${config.model}] OntologySlice=[${node.data.ontologySlice.join(",")}]. sqlite-vec context: ${ragContext}. Task: ${intent}`
     );
     for await (const chunk of stream) {
       const piece = typeof chunk.content === "string" ? chunk.content : "";

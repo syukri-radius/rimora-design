@@ -1,7 +1,7 @@
-import crypto from "node:crypto";
 import { v4 as uuidv4 } from "uuid";
 import { GateDecision, RagChunk, RagSearchHit, SdlcThread, SwimlanePhase, Workflow } from "../domain/entities";
-import { ONTOLOGY_VERSION, OntologySlicePolicy } from "../domain/ontology";
+import { buildGateRequestManifest, createHoldRecord, createReleaseSealedEvent } from "../domain/governance";
+import { ONTOLOGY_VERSION, POLICY_VERSION, OntologySlicePolicy } from "../domain/ontology";
 import { IThreadRepository, IVectorRagRepository, IWorkflowRepository } from "../domain/repositories";
 import { IEmbeddingProvider, IMultiAgentEngine } from "./ports";
 
@@ -85,7 +85,8 @@ export class SdlcOrchestrationUseCases {
     threadId: string,
     decision: GateDecision,
     approver: string,
-    comment: string
+    comment: string,
+    role = "APPROVER"
   ): Promise<SdlcThread> {
     const thread = await this.threadRepo.findById(threadId);
     if (!thread) throw new Error(`Thread ${threadId} not found`);
@@ -96,26 +97,68 @@ export class SdlcOrchestrationUseCases {
     const workflow = await this.workflowRepo.findById(thread.workflow_id);
     if (!workflow) throw new Error(`Workflow ${thread.workflow_id} not found`);
 
-    const hash = crypto.createHash("sha256").update(JSON.stringify(thread.artifacts)).digest("hex");
+    const manifest = buildGateRequestManifest(
+      thread.current_node_id,
+      thread.id,
+      thread.artifacts,
+      thread.ontology_version,
+      POLICY_VERSION
+    );
+
     await this.threadRepo.recordApproval({
       id: uuidv4(),
       thread_id: thread.id,
       gate_node_id: thread.current_node_id,
       approver,
+      role,
       decision,
       comment,
-      artifact_sha256: hash,
+      request_hash: manifest.request_hash,
+      artifact_sha256: manifest.artifact_sha256,
+      ont_version: thread.ontology_version,
+      policy_version: POLICY_VERSION,
+      supersedes: null,
+      revoked_at: null,
+      reentry: decision === "HOLD" ? thread.current_node_id : null,
       created_at: new Date().toISOString(),
     });
 
-    if (decision === "REJECT") {
-      thread.status = "REJECTED";
+    if (decision === "HOLD") {
+      const hold = createHoldRecord(
+        thread.current_node_id,
+        "DELIVERY",
+        comment || "HITL_HOLD",
+        [thread.current_node_id]
+      );
+      thread.status = "HOLD_DELIVERY";
+      thread.artifacts["hold_record_json"] = JSON.stringify(hold);
+      thread.artifacts["gate_request_hash"] = manifest.request_hash;
       thread.updated_at = new Date().toISOString();
       return this.threadRepo.save(thread);
     }
 
-    thread.artifacts["gate_seal_sha256"] = hash;
+    if (decision === "REJECT") {
+      thread.status = "REJECTED";
+      thread.artifacts["gate_request_hash"] = manifest.request_hash;
+      thread.updated_at = new Date().toISOString();
+      return this.threadRepo.save(thread);
+    }
+
+    thread.artifacts["gate_seal_sha256"] = manifest.artifact_sha256;
+    thread.artifacts["gate_request_hash"] = manifest.request_hash;
+    thread.artifacts["seal_status"] = "SEALED";
+    thread.artifacts["policy_version"] = POLICY_VERSION;
+
     const resumed = await this.engine.resumeAfterApproval(workflow, thread);
+    if (resumed.status === "COMPLETED") {
+      const releaseEvent = createReleaseSealedEvent(
+        resumed.id,
+        manifest.artifact_sha256,
+        resumed.id,
+        resumed.ontology_version
+      );
+      resumed.artifacts["release_sealed_event_json"] = JSON.stringify(releaseEvent);
+    }
     return this.threadRepo.save(resumed);
   }
 
