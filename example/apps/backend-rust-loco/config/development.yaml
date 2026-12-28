@@ -25,4 +25,10 @@ database:
   enable_logging: false
   min_connections: 1
   max_connections: 5
+  connect_timeout: 500
+  idle_timeout: 500
+  acquire_timeout: 500
   auto_migrate: false
+  dangerously_truncate: false
+  dangerously_recreate: false
+  run_on_start: "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;"

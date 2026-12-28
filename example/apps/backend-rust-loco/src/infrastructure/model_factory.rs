@@ -1,4 +1,4 @@
-use rig::providers::openai;
+use rig_core::providers::openai::{OpenAI, OpenAIConfig, Route};
 
 use crate::domain::entities::NodeKind;
 
@@ -68,11 +68,11 @@ pub fn resolve_model_config(node_kind: &NodeKind) -> ModelConfig {
     }
 }
 
-pub fn build_openai_compat_client(cfg: &ModelConfig) -> Option<openai::Client> {
+pub fn build_openai_compat_client(cfg: &ModelConfig) -> Option<OpenAI> {
     let api_key = cfg.api_key.as_deref()?;
-    let client = match cfg.base_url.as_deref() {
-        Some(url) => openai::Client::from_url(api_key, url),
-        None => openai::Client::from_env(),
-    };
-    Some(client)
+    let mut config = OpenAIConfig::new(api_key).with_route(Route::Chat);
+    if let Some(url) = cfg.base_url.as_deref() {
+        config = config.with_base_url(url);
+    }
+    Some(config.client())
 }

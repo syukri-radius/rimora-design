@@ -238,7 +238,7 @@ impl ThreadRepository for SqliteStore {
     }
 
     async fn record_approval(&self, rec: &ApprovalRecord) -> Result<(), DomainError> {
-        let decision = serde_json::to_string(&rec.decision).unwrap_or_else(|_| ""APPROVE"".into());
+        let decision = serde_json::to_string(&rec.decision).unwrap_or_else(|_| "\"APPROVE\"".into());
         let guard = self.conn.lock().map_err(|e| DomainError::Infra(e.to_string()))?;
         guard
             .execute(

@@ -225,7 +225,6 @@ export default function WorkflowCanvas() {
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             fitView
-            colorMode="dark"
           >
             <Background />
             <Controls />
