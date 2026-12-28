@@ -1,0 +1,115 @@
+---
+title: RIMORA v1.5 — View 3: Shared Platform (Governance · Ontology · RAG · Memory)
+---
+flowchart TD
+    %% View 3 of 4 — Governance, Seal SM, Ontology Plane, RAG Plane, Tiered Stores.
+    %% Companion views: 01-delivery.mmd · 02-ops.mmd · 04-observability.mmd
+    %% DEC-xx tags map to docs/reviews/final/RIMORA-v1.5-Final-Review.md §4
+
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef ragNode fill:#3b0764,stroke:#e879f9,color:#fdf4ff
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+
+    subgraph Gov["Governance & Tool Ingress"]
+        SupSvc["Consolidated Supervisor Service<br/>5 isolated invocation contexts S1..S5<br/>per-role credentials + least-privilege tools<br/>[DEC-09]"]:::supNode
+        PolicyEng["Policy-as-Code & RBAC (versioned)<br/>Authorizer.can() · shell ↔ typed-action separation<br/>SQLite POC: 3 files; PG+RLS prod<br/>[DEC-09/17]"]:::policyNode
+        ActionValidator["Typed Action Validator<br/>Preconditions, RBAC, Field Guards<br/>& Refusal Reason Codes<br/>[DEC-09]"]:::policyNode
+        McpGw["MCP Tool Gateway<br/>SINGLE ingress via ActionValidator<br/>phase allowlists<br/>[DEC-09]"]:::infraNode
+        ApprovalLedger["ApprovalLedger (W1)<br/>gate_id, thread_id, checkpoint_id, approver, role,<br/>decision, request_hash, artifact_hashes, ont_version,<br/>policy_version, sig, supersedes, revoked_at, reentry<br/>[DEC-10]"]:::ledgerNode
+        GateRequest["GateRequest manifest<br/>request_hash = SHA256(canonical(...))<br/>[DEC-01]"]:::specNode
+        ApproverPolicy["ApproverPolicy<br/>role → gate table · separation of duties<br/>[DEC-10]"]:::policyNode
+        BudgetGuard{"BudgetGuard<br/>per-run token + cost cap<br/>[DEC-14]"}:::policyNode
+        PolicyVersionGate{{"PolicyVersion Gate<br/>interrupt() → ApprovalLedger<br/>[DEC-12]"}}:::hitlGate
+        NodeGuard["NodeGuard<br/>retry/timeout policy · retryable vs fatal<br/>[DEC-19]"]:::policyNode
+        DeadLetter["DeadLetter → Hold<br/>[DEC-19]"]:::holdNode
+    end
+
+    subgraph SealSM["Seal Lifecycle State Machine (T0b)"]
+        SealStates["SEALED → STALE → RESEALED<br/>+ WAIVED(scoped, expiring)<br/>parent_seal_id · seal_version · reason<br/>[DEC-02]"]:::docNode
+        QuarantineLedger["quarantine_list_hash<br/>metadata, not suite content<br/>[DEC-02]"]:::specNode
+    end
+
+    subgraph OntologyPlane["Enterprise Ontology Plane"]
+        OntRegistry["Ontology Registry (vN)<br/>LIVE · immutable published versions"]:::ontNode
+        OntCandidate["Candidate Ontology Namespace<br/>isolated from live registry<br/>[DEC-13]"]:::ontNode
+        SliceCompiler["Ontology Slice Compiler<br/>Scoped Subgraph + Tools per Phase & Role<br/>[DEC-13]"]:::ontNode
+        OntologyEvo["Self-Evolving Ontology Loop<br/>ASYNC: observe → propose delta → eval<br/>[DEC-13]"]:::ontNode
+        OntProof{"OntProof<br/>DAG acyclicity + invariants + golden eval<br/>[DEC-13]"}:::ontNode
+        OntPublish["OntPublish<br/>signed vN+1 AFTER Gate 2<br/>emits STALE to pinned builds<br/>[DEC-13]"]:::ontNode
+        OntBreaker{"Ontology Drift Breaker<br/>1-2: Candidate | 3+: Hold<br/>[DEC-14]"}:::policyNode
+    end
+
+    subgraph RagPlane["RAG Retrieval & Governance Plane"]
+        CtxBroker["Context Broker<br/>RBAC pre-filter + budget<br/>[DEC-17]"]:::policyNode
+        SealFilter["SealFilter<br/>sealed-only by default<br/>[DEC-17]"]:::policyNode
+        HybridRerank["Hybrid Retriever + Rerank<br/>BM25 + sqlite-vec + RRF"]:::ragNode
+        OntRetriever["Ontology Retriever<br/>over T3 ont_types/edges<br/>[DEC-17]"]:::ontNode
+        Fusion["Fusion + dedupe<br/>RRF across sources · citations<br/>[DEC-17]"]:::ragNode
+        GraphQuery["GraphRAG Lineage (W5)<br/>depth-limited CTE + visited-set + tenant_id<br/>[DEC-17]"]:::tddNode
+        SealIngest["Event Seal Ingest & Invalidator<br/>T0b first, then tiers + reconciler<br/>[DEC-17]"]:::docNode
+        RepoIngest["RepoIngest<br/>code, ADRs, SDD, NFRs → T2<br/>[DEC-17]"]:::ragNode
+    end
+
+    subgraph RagTiers["Tiered Memory & RAG Stores"]
+        T0a["T0a: LangGraph Checkpointer<br/>thread_id, node outputs, interrupts<br/>[DEC-18]"]:::lgNode
+        T0b["T0b: Governance State (W4)<br/>counters · seal_hashes · ont_versions · budget_ledger<br/>hold records · pinned build contexts<br/>[DEC-14]"]:::ledgerNode
+        T1["T1: Per-Thread Working Set<br/>TTL + size compaction<br/>[DEC-17]"]:::ragNode
+        T2["T2: Tenant-Scoped Index<br/>chunks + FTS5 + vec_chunks"]:::ragNode
+        T3["T3: Lineage & Ontology Store<br/>rtm_nodes, test_links, commit_edges, ont_types/edges"]:::tddNode
+        T4["T4: Cold Archive & Tombstones<br/>explicit authorized historical reads only<br/>[DEC-17]"]:::infraNode
+        ArtifactStore[("Artifact Store / VCS<br/>content-addressed + ACL<br/>[DEC-17]")]:::infraNode
+    end
+
+    %% ----- flows -----
+    ActionValidator -.-> PolicyEng
+    ActionValidator -->|"allowed"| McpGw
+    ApproverPolicy -.-> PolicyEng
+    ApproverPolicy -.-> ApprovalLedger
+    GateRequest -.->|"bind"| ApprovalLedger
+    PolicyVersionGate -->|"approved policy_version"| PolicyEng
+    PolicyVersionGate -.->|"audit record"| ApprovalLedger
+    NodeGuard ==>|"unrecoverable"| DeadLetter
+
+    OntologyEvo -.->|"candidate delta"| OntCandidate
+    OntCandidate --> OntProof
+    OntProof -->|"fail"| OntBreaker
+    OntBreaker -->|"1-2"| OntologyEvo
+    OntBreaker -.->|"counter inc"| T0b
+    OntPublish -->|"PUBLISH"| OntRegistry
+    OntPublish -.->|"evict T1 slices"| T1
+    OntRegistry -.->|"persist vN snapshot"| T3
+    OntRegistry -.->|"supersede vN-1"| T4
+    OntRegistry -->|"read-only"| SliceCompiler
+    SliceCompiler -->|"scoped slice"| CtxBroker
+
+    CtxBroker --> SealFilter
+    SealFilter -->|"semantic query (W5)"| HybridRerank
+    SealFilter -->|"ontology query"| OntRetriever
+    CtxBroker -->|"lineage query (W5)"| GraphQuery
+    HybridRerank --> Fusion
+    OntRetriever --> Fusion
+    GraphQuery --> Fusion
+    CtxBroker <-->|"thread working set"| T1
+    GraphQuery <-->|"recursive CTE"| T3
+    HybridRerank <-->|"tenant index"| T2
+    T4 -.->|"explicit authorized cold fallback"| HybridRerank
+    RepoIngest -->|"index code + ADRs"| T2
+    T2 -.->|"raw candidates"| SealFilter
+
+    SealIngest -->|"Upsert scoped notes"| T1
+    SealIngest -->|"Index & supersede"| T2
+    SealIngest -->|"Update lineage & ont edges"| T3
+    SealIngest -->|"Demote / Tombstone"| T4
+    SealIngest -.->|"reconciler replay"| T0b
+    SealIngest -.->|"hash source"| ArtifactStore
+    SealStates -.->|"state persisted"| T0b
+    QuarantineLedger -.->|"hash persisted"| T0b
