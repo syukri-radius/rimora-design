@@ -1,0 +1,129 @@
+---
+title: RIMORA-v1.5 — View 3/4 · Shared Platform, Seal Lifecycle & Ontology Evolution
+---
+flowchart TD
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef ragNode fill:#3b0764,stroke:#e879f9,color:#fdf4ff
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+
+    subgraph Governance["Governance & Identity"]
+        GateRequest["GateRequest manifest<br/>request_hash = SHA256(canonical(...))<br/>tenant/run/state_version/checkpoint/source_commit/<br/>charter/design/test_suite/ont/slice/policy/<br/>build_digest/qa_report/environment"]:::specNode
+        Ledger["ApprovalLedger (W1)<br/>gate_id, thread_id, checkpoint_id, approver,<br/>role, decision, request_hash, artifact_hashes,<br/>ont_version, sig, policy_version, reentry"]:::ledgerNode
+        PolicyEng["Policy-as-Code & RBAC (versioned)<br/>Authorizer.can() · shell↔action separation<br/>SQLite POC 3 files; PG+RLS prod"]:::policyNode
+        BudgetGuard{"BudgetGuard<br/>per-run token + cost cap"}:::policyNode
+        PolicyGate{{"PolicyVersion Gate<br/>interrupt() → ApprovalLedger<br/>policy_version + effective-from + rollback"}}:::hitlGate
+        SupSvc["Consolidated Supervisor Service<br/>5 isolated contexts S1..S5"]:::infraNode
+    end
+
+    subgraph SealSM["Seal Lifecycle State Machine (T0b)"]
+        States["SEALED → STALE → RESEALED<br/>+ WAIVED(scoped, expiring)<br/>parent_seal_id · seal_version · reason"]:::docNode
+        QuarHash["quarantine_list_hash<br/>metadata, NOT suite content"]:::specNode
+        Amendment["Contract Amendment<br/>re-hash → DocSeal_Delta"]:::tddNode
+    end
+
+    subgraph OntologyPlane["Enterprise Ontology Plane"]
+        Candidate["Candidate Ontology Namespace<br/>isolated from live registry"]:::ontNode
+        Evo["OntologyEvo (ASYNC)<br/>observe → propose delta<br/>→ parent-vs-candidate eval"]:::ontNode
+        Proof{"OntProof<br/>DAG acyclicity + invariants<br/>+ golden-query eval suite"}:::ontNode
+        OntBreaker{"OntBreaker<br/>1-2 Candidate | 3+ Hold"}:::policyNode
+        OntPublish["OntPublish<br/>signed vN+1 AFTER Gate 2<br/>emits STALE to pinned builds"]:::ontNode
+        Registry["Ontology Registry (vN)<br/>LIVE · immutable published versions"]:::ontNode
+        ActionValidator["Typed Action Validator<br/>preconditions · RBAC · field guards<br/>refusal reason codes"]:::policyNode
+        SliceCompiler["Slice Compiler<br/>scoped subgraph per phase/role"]:::ontNode
+        McpGw["MCP Tool Gateway<br/>SINGLE ingress"]:::infraNode
+    end
+
+    subgraph RagPlane["RAG Retrieval & Governance"]
+        CtxBroker["Context Broker<br/>RBAC pre-filter + budget<br/>lineage | semantic | ontology | both"]:::policyNode
+        GraphQuery["GraphRAG Lineage (W5)<br/>depth-limited CTE + visited-set<br/>tenant_id in every CTE"]:::tddNode
+        Hybrid["Hybrid Retriever + Rerank<br/>BM25 + sqlite-vec + RRF"]:::ragNode
+        Ingest["Event Seal Ingest & Invalidator<br/>idempotent on seal_id + sha256<br/>T0b FIRST, then tiers + reconciler"]:::docNode
+    end
+
+    subgraph Tiers["Tiered Memory & RAG Stores"]
+        T0a["T0a: LangGraph Checkpointer<br/>wired to HITL interrupts"]:::lgNode
+        T0b["T0b: Governance State (W4)<br/>counters key (tenant, release,<br/>breaker_id, scope_key) · reset on seal<br/>seal_hashes · ont_versions · budget_ledger<br/>hold records · pinned build contexts"]:::ledgerNode
+        T1["T1: Working Set (TTL compaction)"]:::ragNode
+        T2["T2: Tenant-Scoped Index"]:::ragNode
+        T3["T3: Lineage & Ontology Store"]:::tddNode
+        T4["T4: Cold Archive & Tombstones<br/>explicit authorized historical reads"]:::infraNode
+    end
+
+    Gate2{{"Gate 2 (View 1)"}}:::hitlGate
+    PinBuild(["PH04 PinBuildContext (View 1)"]):::eventNode
+    Seals(["DocSeal1/2/3/Shell/Ops (Views 1–2)"]):::eventNode
+    Hold(["HoldDelivery (View 1)"]):::holdNode
+    Agents(["Agent nodes (Views 1–2)"]):::eventNode
+    Otel(["View 4: OtelSdk / TraceReplay"]):::infraNode
+
+    %% Approval binding and verification
+    GateRequest -.->|"bind request_hash"| Ledger
+    Ledger -.->|"verify sig + decision at RESUME"| PolicyEng
+    Gate2 -.->|"request_hash"| GateRequest
+    Gate2 -.->|"checkpoint_id"| T0a
+    PolicyGate -->|"approved policy_version"| PolicyEng
+    PolicyGate -.->|"audit record"| Ledger
+    Otel -.->|"ALL proposals"| PolicyGate
+    PolicyGate -.->|"approved ont gap candidate"| Evo
+    PolicyGate -.->|"approved thresholds"| BudgetGuard
+    BudgetGuard ==>|"cap"| Hold
+    SupSvc -.-> PolicyEng
+
+    %% Seal lifecycle
+    Seals ==>|"Seal + sha256"| Ingest
+    Seals -->|"seal hash FIRST"| T0b
+    Amendment -->|"DocSeal_Delta"| States
+    States -.->|"seal_version"| Ledger
+    QuarHash -.->|"verified at Gate 3"| T0b
+    Ingest -.->|"reconciler replay"| T0b
+    Ingest --> T1
+    Ingest -->|"Index & supersede"| T2
+    Ingest -->|"Update lineage & ont edges"| T3
+    Ingest -->|"Demote / Tombstone"| T4
+    T0b -.->|"reset delivery-scoped counters"| Hold
+
+    %% Ontology: single conditional routing, isolated candidates, explicit publish
+    Agents -.->|"propose (candidate)"| Candidate
+    Evo -.->|"candidate delta"| Candidate
+    Candidate --> Proof
+    Proof -->|"candidate_eval_pass"| Gate2
+    Proof -->|"proof fail / eval fail"| OntBreaker
+    OntBreaker -->|"1-2"| Evo
+    OntBreaker ==>|"3+"| Hold
+    OntBreaker -->|"counter inc"| T0b
+    Gate2 -->|"signed vN+1"| OntPublish
+    OntPublish -->|"PUBLISH (v1.4 missing edge)"| Registry
+    OntPublish -.->|"STALE signal"| PinBuild
+    OntPublish -.->|"evict slices"| T1
+    Registry -.->|"persist vN snapshot"| T3
+    Registry -.->|"supersede vN-1"| T4
+    CtxBroker <-->|"scoped slice"| SliceCompiler
+    SliceCompiler <--> Registry
+
+    %% Single tool ingress
+    Agents -.->|"typed action req"| ActionValidator
+    ActionValidator -.-> PolicyEng
+    ActionValidator -->|"allowed"| McpGw
+    McpGw -.->|"sandboxed result"| PinBuild
+
+    %% RAG read path
+    Agents -.->|"RBAC-filtered query"| CtxBroker
+    CtxBroker -->|"lineage (W5)"| GraphQuery
+    CtxBroker -->|"semantic (W5)"| Hybrid
+    CtxBroker <--> T1
+    GraphQuery <--> T3
+    Hybrid <--> T2
+    T4 -.->|"explicit authorized cold fallback"| Hybrid
+    Ingest -.->|"manual + ont spans"| Otel
+
+    Note["HY-13: OntPublish → OntRegistry closes the promotion path.<br/>HY-12: OntologyEvo has ONE conditional router (Proof), not two unconditional edges.<br/>HY-06: single tool ingress via ActionValidator — no direct Agent → McpGw.<br/>HY-10: ledger is read by every Norm at resume; GateRequest binds the approval to a hash."]:::eventNode
+    Registry -.- Note

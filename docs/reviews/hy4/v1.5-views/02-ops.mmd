@@ -1,0 +1,103 @@
+---
+title: RIMORA-v1.5 — View 2/4 · Live Ops & Cross-Workflow Events
+---
+flowchart TD
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef opsLoop fill:#064e3b,stroke:#34d399,color:#ecfdf5
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef terminal fill:#111827,stroke:#64748b,color:#e2e8f0
+
+    Deliver(["← View 1: DocSeal3"]):::eventNode
+    Dispatcher["ReleaseEventDispatcher<br/>release_sealed event + idempotency key<br/>release_id, seal_hash, parent_run_id"]:::eventNode
+    PostBuild{"PostBuildRouter<br/>child build (hotfix / CR)?"}:::policyNode
+    StartGuard{"OpsStartGuard<br/>live ops thread for release?"}:::policyNode
+    Executor["ReleaseExecutor<br/>change window · migration checks<br/>backup · signed artifact · canary"]:::opsLoop
+    Verify["PostDeployVerification<br/>smoke · SLO/security · ont compat<br/>deployment attestation"]:::opsLoop
+    OpsIn(["Ops Workflow Start<br/>ONE thread per release"]):::docNode
+    LiveOps["PH06-S5OPS: Live Ops & SLOs"]:::opsLoop
+    Monitor["PH07-S5MON: Telemetry"]:::opsLoop
+    GapDebounce["Gap Dedup/Debounce<br/>signature + window"]:::ontNode
+    EventClass{"Event & Change Classifier"}:::policyNode
+    SecIR["Security IR Sub-path<br/>contain · forensics · no auto-rollback"]:::holdNode
+    IncDetect["Incident Detected"]:::holdNode
+    Triage["PH07-INC: Triage & Repro"]:::docNode
+    RollbackEval{"Rollback or Hotfix?"}:::lgNode
+    ExecRollback["ExecRollback<br/>Sealed Release + Prior Ont Snapshot"]:::holdNode
+    RollbackVerified["RollbackVerified<br/>data + schema compatibility"]:::opsLoop
+    RollbackRecord["RollbackRecord<br/>→ ApprovalLedger + SealIngest + T0b"]:::ledgerNode
+    EmergGate{{"Emergency Hotfix Gate<br/>triage-evidenced only"}}:::hitlGate
+    EmergNorm["EmergNorm<br/>artifact SEALED · assurance PROVISIONAL<br/>waiver{scope, reason, deferred, ttl}"]:::policyNode
+    EmergEval{"Emergency Router<br/>APPROVE | REJECT | HOLD"}:::lgNode
+    Page["Default: Rollback + Page On-Call"]:::holdNode
+    HotfixOut(["ChangeRequested event → NEW delivery run<br/>parent_release_id, incident_id, repro_test_id"]):::eventNode
+    PIR["PIR & Backfill Queue<br/>WAIVED → RESEALED · blocks closure"]:::tddNode
+    TuningBreaker{"TuningBreaker<br/>1-2 | 3 Sup | 4+ HoldOps"}:::policyNode
+    SupChange["Supervisor: Ops/Change"]:::docNode
+    CRBudget{"CR Budget Guard BEFORE router<br/>max_cr_per_release / max_cr_per_30d"}:::policyNode
+    ChangeGate{{"Change / Closure Gate"}}:::hitlGate
+    ChangeNorm["Normalize + Verify sig + Audit"]:::policyNode
+    ChangeEval{"Change Router<br/>APPROVE | REJECT | DEFER | HOLD"}:::lgNode
+    CRLow(["Low-Risk CR → NEW delivery run"]):::eventNode
+    CRHigh(["High-Risk CR → PH02 Charter"]):::eventNode
+    CRHold(["CR Hold → HoldOps"]):::holdNode
+    SealOps["DocSealOps<br/>blocked if open PIR / waiver"]:::docNode
+    Closure[["PH08 Closure + Archive"]]:::docNode
+    Done(["Closed: Operational & Governed"]):::terminal
+    HoldOps["HoldOps (state in T0b)<br/>ops-local resume targets"]:::holdNode
+    Cancel{{"Cancel Gate HITL"}}:::hitlGate
+    ToDelivery(["→ View 1: PH04_In"]):::eventNode
+    ToOnt(["→ View 3: OntologyEvo"]):::ontNode
+    ToSeal(["→ View 3: SealIngest / SealStates"]):::ledgerNode
+
+    Deliver ==>|"release_sealed event"| Dispatcher --> PostBuild
+    PostBuild -->|"child build: update_state on LIVE ops thread"| SupChange
+    PostBuild -->|"first release"| StartGuard
+    StartGuard -->|"absent"| Executor --> Verify --> OpsIn --> LiveOps
+    StartGuard -->|"already live: refresh sealed-release pointer"| LiveOps
+    Verify ==>|"verification failure"| ExecRollback
+    LiveOps --> Monitor --> EventClass
+    Monitor -.->|"gap signals"| GapDebounce -.-> ToOnt
+
+    EventClass ==>|"Security"| SecIR ==> Triage
+    EventClass ==>|"Outage"| IncDetect --> Triage --> RollbackEval
+    EventClass ==>|"Emergency (triage-evidenced)"| EmergGate
+    EventClass -->|"Tuning"| TuningBreaker
+    EventClass -->|"CR / Closure"| SupChange
+    TuningBreaker -->|"1-2"| LiveOps
+    TuningBreaker ==>|"3: Sup"| SupChange
+    TuningBreaker ==>|"4+: Hold"| HoldOps
+
+    RollbackEval ==>|"Rollback"| ExecRollback
+    RollbackEval ==>|"Hotfix (after repro)"| EmergGate
+    ExecRollback --> RollbackVerified --> RollbackRecord --> PIR
+    RollbackRecord ==> ToSeal
+    EmergGate ==> EmergNorm --> EmergEval
+    EmergEval -->|"APPROVE"| HotfixOut
+    EmergEval ==>|"REJECT / HOLD"| Page --> ExecRollback
+    EmergNorm ==>|"waiver record"| ToSeal
+    HotfixOut -->|"NEW run, never old thread"| ToDelivery
+    HotfixOut -.->|"deployment event"| PIR
+    PIR -->|"Backfill CR"| SupChange
+    PIR ==>|"WAIVED → RESEALED"| ToSeal
+    PIR -->|"Stabilized (backfill closed)"| LiveOps
+
+    SupChange --> CRBudget
+    CRBudget ==>|"cap"| CRHold
+    CRBudget -->|"OK"| ChangeGate ==> ChangeNorm --> ChangeEval
+    ChangeEval -->|"Low-Risk CR"| CRLow --> ToDelivery
+    ChangeEval -->|"High-Risk CR"| CRHigh
+    ChangeEval -->|"DEFER (defer_count)"| LiveOps
+    ChangeEval ==>|"REJECT / HOLD"| CRHold --> HoldOps
+    ChangeEval -->|"APPROVE Closure"| SealOps --> Closure --> Done
+    HoldOps -->|"ops_hold resume"| SupChange
+    HoldOps ==>|"CANCEL"| Cancel ==> Closure
+
+    Note["Cross-workflow transitions are DURABLE EVENTS, not graph edges.<br/>Each carries release_id + parent_thread_id + idempotency key.<br/>OpsStartGuard makes ops start idempotent (HY-01).<br/>Closure is blocked while PIR / waiver / regression obligations remain open."]:::eventNode
+    Dispatcher -.- Note

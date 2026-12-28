@@ -1,0 +1,559 @@
+---
+title: RIMORA-v1.5-Review-Proposed-Workflow
+---
+%% ============================================================================
+%% RIMORA v1.5 — Proposed workflow incorporating the DeepSeek V4.1 Flash 1214 review
+%% Based on: RIMORA-v1.4-Unified-Ontology-TDD-RAG-StateGraph-OTelBFF
+%% Review file: docs/reviews/deepseek-v4-1-flash-1214/findings.md
+%% CHANGE MAP (DSF-01..DSF-20):
+%%   DSF-01  TestRunner added; sealed test execution is auto-allowlisted and returns evidence
+%%           to RedGate / SecVerify / ReflectEval. BuildRunner remains the signed final build.
+%%   DSF-02  DefectBreaker routes code defects through TestAmendment (vN+1 or additive regression
+%%           hash) before DocSeal2; no direct pinned-test jump into PH04_In.
+%%   DSF-03  HoldRouter + HoldStore replace global HoldRisk; origin-based resume; REJECT is
+%%           terminal at all gates; CANCEL archives through PH08.
+%%   DSF-04  Unified DefectBreaker counts all defect classes; AttemptBudget bounds every loop
+%%           and REVISE; SupervisorReview is separate from ShellGate; tamper is a hard hold.
+%%   DSF-05  Release Aggregate is single-writer (delivery); Ops emits commands via CmdInbox;
+%%           OpsRouter is idempotent per release; ReleaseDeployed is an event, not a new spawn.
+%%   DSF-06  WaiverRecord(scope/expiry) + mandatory PIR + ReSealScope re-baseline; rollback
+%%           writes RollbackSeal and invalidates bad release; low-risk CR checks contract delta;
+%%           tuning is bounded and audited.
+%%   DSF-07  ActionValidator is the SOLE ingress to McpGw; McpGw requires a signed action token.
+%%   DSF-08  DraftQuarantine; SealIngest accepts sealed envelopes only; version pinning;
+%%           stale-pin signals; old versions superseded/tombstoned.
+%%   DSF-09  D8 note expanded; T0a content policy; OTel attribute allowlist at the SDK.
+%%   DSF-10  BffOtlpRoute goes through GenAiProc -> CostProc; hash-chained span batches;
+%%           retention/sampling; trace-to-ledger correlation IDs.
+%%   DSF-11  EvalFeed renamed to metadata-only Aggregate Review; no content replay.
+%%   DSF-12  Governance Event Log + ApprovalLedger is SoR; T0b is a rebuildable projection;
+%%           tenant_id on governance rows.
+%%   DSF-13  Supervisor contexts have per-phase least-privilege identities; supervisors are
+%%           advisory and cannot approve gates or their own output.
+%%   DSF-14  QA has independent runner/signer evidence; flake quarantine manifest is verified
+%%           by Gate3_Norm; quarantine is expiring and governed.
+%%   DSF-15  ModelGw cache key and fallback/prompt-compression/versioning made explicit.
+%%   DSF-16  OntCandidate is isolated; GoldenEval -> Gate2; live registry only activated via seal.
+%%   DSF-17  Bounded GraphRAG CTE; sqlite-vec capacity note; T1 TTL + size cap.
+%%   DSF-18  Arrow legend note added below.
+%%   DSF-19  This is the consolidated comparison view; split lifecycle/platform/observability
+%%           into three linked documents for production use.
+%%   DSF-20  Intake mode policy is captured and routed as a proportional track (default full).
+%% LEGEND:
+%%   solid arrow     = control flow
+%%   thick arrow     = HITL-gated or irreversible/high-impact transition
+%%   dotted arrow    = policy/telemetry/data dependency, not control flow
+%% ============================================================================
+flowchart TD
+    %% ==========================================
+    %% STYLING
+    %% ==========================================
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef lcNode fill:#312e81,stroke:#a5b4fc,color:#eef2ff
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef subNode fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+    classDef sandboxNode fill:#172554,stroke:#60a5fa,color:#eff6ff
+    classDef qaNode fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef opsLoop fill:#064e3b,stroke:#34d399,color:#ecfdf5
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef terminal fill:#111827,stroke:#64748b,color:#e2e8f0
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ragNode fill:#3b0764,stroke:#e879f9,color:#fdf4ff
+    classDef otelNode fill:#082f49,stroke:#22d3ee,color:#ecfeff
+    classDef bizNode fill:#365314,stroke:#a3e635,color:#f7fee7
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef noteStyle fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+
+    %% ==========================================
+    %% SWIMLANE 1: SPONSORSHIP & PORTFOLIO GOVERNANCE
+    %% ==========================================
+    subgraph S1["1. Sponsorship & Portfolio Governance (Sponsor / PMO)"]
+        PH01_Intake[["PH01-S1INT: Intake<br/>delivery_intent.mode: NEW / ENHANCEMENT / BUG_FIX<br/>mode policy -> proportional track (default: full)"]]:::lcNode
+        PH02_Charter[["PH02-S2CHR: Charter<br/>Scope + SLA + Test Budget + mode track"]]:::daNode
+        Sup1["Supervisor: Governance Policy (context: S1)"]:::supNode
+        Gate1_HITL{{"Gate 1: Feasibility & Investment<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+        Gate1_Norm["Normalize + Policy-as-Code<br/>Validate Gate1State + mode track"]:::policyNode
+        Gate1_Eval{"Gate 1 Router"}:::lgNode
+        DocSeal1["Gate 1 Seal vN<br/>signed charter + ledger event; unlock PH03"]:::docNode
+        ClosedRejected(["Closed: Rejected (terminal, reason recorded)"]):::terminal
+        ClosureReadiness{"ClosureReadiness<br/>no open holds / waivers / PIRs;<br/>RTM complete; final cost report"}:::policyNode
+        PH08_Closure[["PH08-S1HND: Governed Closure & Archive<br/>RTM + T4 archive + cleanup + cost closeout"]]:::daNode
+        ClosedDone(["Closed: Operational & Governed"]):::terminal
+        ClosedCancelled(["Closed: Cancelled (archived)"]):::terminal
+    end
+
+    %% ==========================================
+    %% SWIMLANE 2: PRODUCT, DESIGN & TDD CONTRACTS
+    %% ==========================================
+    subgraph S2["2. Product, Design & TDD Contract (PH03) + Contract Amendment"]
+        PH03_In(["PH03 Drafts + Intent + active seal pointer"]):::docNode
+        PH03_Lead["PH03-S2DSN: Design Lead<br/>SDD, ADR, WBS & RTM"]:::daNode
+        TddSpec["TDD Contract Author<br/>Acceptance, Schemas, Test Suite vN, SHA-256"]:::tddNode
+        OntBind["Ontology Contract Binder<br/>proposes candidate nouns/links/verbs (not live)"]:::ontNode
+        ArchRev["Arch & FinOps Review"]:::daNode
+        SecThreat["Security & Threat Review"]:::qaNode
+        CompRev["Compliance & GRC Review"]:::qaNode
+        PH03_Agg["PH03 Aggregator<br/>bind RTM -> Test IDs + ont candidate<br/>emit Gate2State; draft tags quarantined"]:::docNode
+        ReSealScope{"ReSealScope Router<br/>tests_only / ontology / design / full"}:::policyNode
+        TestAmendment["TestAmendment Authority<br/>HITL or delegated test-only seal approval<br/>new test_contract vN+1 or protected regression_suite_hash"]:::tddNode
+        SealResume{"SealResume Router<br/>initial / design / full / code_defect -> PH04<br/>tests_only backfill / ontology-only -> PH05 verify"}:::lgNode
+    end
+
+    %% ==========================================
+    %% SWIMLANE 3: RISK, COMPLIANCE & TDD QA
+    %% ==========================================
+    subgraph S3["3. Risk, Compliance, Assurance & Independent TDD QA"]
+        Sup2["Supervisor: Design/TDD Briefing (context: S2)"]:::supNode
+        Gate2_HITL{{"Gate 2: Design & Test Contract<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+        Gate2_Norm["Normalize + Verify Contract<br/>Gate2State + SHA + ont candidate + mode"]:::policyNode
+        Gate2_Eval{"Gate 2 Router"}:::lgNode
+        DocSeal2["Gate 2 Seal vN: lock test_suite_sha256,<br/>ont_v, slice_hash; parent_seal_id; status=SEALED"]:::docNode
+        Sup3["Supervisor: QA/RTM Release Pack (context: S3)"]:::supNode
+        Gate3_HITL{{"Gate 3: Release / Cutover<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+        Gate3_Norm["Normalize + Verify Evidence<br/>build + QA signatures; hash match;<br/>ont parity; crit defects == 0; quarantine manifest"]:::policyNode
+        Gate3_Eval{"Gate 3 Router"}:::lgNode
+        DocSeal3["Gate 3 Seal vN<br/>signed release; emit ReleaseDeployed"]:::docNode
+
+        subgraph PH05_Sub["PH05: Independent TDD Verification"]
+            QaLead["PH05-S3QAL: QA Lead<br/>RTM + governed flake quarantine manifest"]:::qaNode
+            FuncQA["Functional QA<br/>independent runner & signer"]:::qaNode
+            NonFuncQA["Non-Functional QA<br/>SLA, Load, DAST & Mutation<br/>independent runner & signer"]:::qaNode
+            QaPolicy["TDD & Ont QA Policy Gate<br/>RTM mapped + build/QA evidence parity"]:::policyNode
+            QaEval{"PH05-S3QAE: Triage<br/>harness vs ont vs code vs flake"}:::lgNode
+            QaBreaker["QA Loop Breaker<br/>1-2: QaLead / 3+: Hold (counted)"]:::policyNode
+        end
+
+        DefectClassify{"DefectClassifier<br/>code / ontology / design / contract"}:::policyNode
+        DefectBreaker["Unified Defect Breaker (counts ALL classes)<br/>1-2: route by class / 3: SupReview / 4+: Hold"]:::policyNode
+        DefectSupReview["SupervisorReview: Defects (advisory, per class)<br/>separate from ShellGate"]:::supNode
+    end
+
+    %% ==========================================
+    %% SHARED GOVERNANCE CONTROL
+    %% ==========================================
+    subgraph Gov["Shared Governance Control — single-writer release, holds, budgets, typed tools"]
+        ReleaseAgg[("Release Aggregate — single writer: delivery workflow<br/>release_id, version, current_seal_id,<br/>active_ops_session_id, open_waivers, open_pirs, rtm")]:::ledgerNode
+        GovLog[("Governance Event Log + ApprovalLedger (SoR)<br/>append-only, hash-chained, signed (KMS)<br/>tenant_id, release_id, thread_id, checkpoint_id,<br/>gate_id, approval_id, trace_id, artifact_hashes,<br/>ont_version, approver, role, decision, sig")]:::ledgerNode
+        T0b[("T0b: Governance Projection (W4)<br/>rebuildable from GovLog: breaker counters,<br/>seal versions, waivers, holds, budgets")]:::ledgerNode
+        HoldStore[("HoldRecord Store<br/>hold_id, origin_gate, origin_phase, thread_id,<br/>release_id, seal_version, reason, defect_class,<br/>budget_remaining, expires_at, approval_id")]:::ledgerNode
+        HoldRouter["HoldRouter + HoldBreaker<br/>origin-aware; SLA/budget timer"]:::holdNode
+        HoldRemediate["HoldRemediate<br/>scope-aware remediation & resume record"]:::policyNode
+        SecurityHold["SecurityHold: hard hold + incident<br/>(tamper never retries to Coder)"]:::holdNode
+        AttemptBudget["AttemptBudget Service<br/>key: tenant, thread, release, phase, gate, loop, seal_version<br/>atomic inc+check; reset only on new seal or approved reset"]:::policyNode
+        PolicyEng["Policy-as-Code & RBAC<br/>Authorizer.can(); policy versions pinned<br/>(SQLite POC; PG+RLS prod)"]:::policyNode
+        SupSvc["Supervisor Service — per-phase least-privilege identities<br/>context-isolated invocations; no shared mutable state;<br/>advisory only: cannot approve gates or its own output"]:::supNode
+        McpGw["MCP Tool Gateway<br/>requires valid signed action token; allowlist per phase;<br/>arg schema validation, output sanitization,<br/>idempotency, egress restrictions"]:::infraNode
+    end
+
+    %% ==========================================
+    %% ENTERPRISE ONTOLOGY PLANE
+    %% ==========================================
+    subgraph OntologyPlane["Enterprise Ontology Plane — candidate isolation, single live ingress"]
+        OntRegistry["Ontology Registry (live signed vN)<br/>Nouns, Links, Verbs, Owners, SoR bindings, SHA-256"]:::ontNode
+        OntCandidate[("Candidate Ontology Store (isolated)<br/>not visible to live agents")]:::ontNode
+        GoldenEval["Golden Ontology Eval Set<br/>parent-vs-candidate regression + diff review"]:::ontNode
+        ActionValidator["Typed Action Validator — SOLE ingress to tools<br/>preconditions, RBAC, field guards,<br/>refusal codes, signed action token"]:::policyNode
+        SliceCompiler["Ontology Slice Compiler<br/>scoped subgraph + tools per phase/role;<br/>pinned ont_version + slice_hash"]:::ontNode
+        OntologyEvo["Self-Evolving Ontology Loop<br/>candidate delta only; eval; no live mutation"]:::ontNode
+        OntBreaker["Ontology Drift Breaker<br/>1-2: candidate retry / 3+: Hold"]:::policyNode
+        GapAgg["Gap Signal Aggregator<br/>dedupe/throttle by tenant, domain, type"]:::policyNode
+    end
+
+    %% ==========================================
+    %% RAG RETRIEVAL & SEAL GOVERNANCE PLANE
+    %% ==========================================
+    subgraph RagPlane["RAG Retrieval & Seal Governance Plane"]
+        DraftQuarantine["Draft Quarantine (not retrievable)<br/>no authoritative indexing before seal"]:::policyNode
+        SealIngest["SealIngest — sealed envelopes ONLY<br/>atomic outbox publish; idempotent by seal_id;<br/>rejects drafts"]:::docNode
+        CtxBroker["Context Broker<br/>RBAC pre-filter + pin check (seal/ont/slice)<br/>classifier: lineage / semantic / ontology / both"]:::policyNode
+        HybridRerank["Hybrid Retriever + RRF<br/>BM25 + sqlite-vec; versioned weights"]:::ragNode
+        GraphQuery["GraphRAG Lineage (W5) over T3<br/>depth/path cycle guard + row/cost LIMIT + timeout"]:::tddNode
+    end
+
+    %% ==========================================
+    %% TIERED MEMORY & RAG STORES
+    %% ==========================================
+    subgraph RagTiers["Tiered Memory & RAG Stores"]
+        T0a["T0a: LangGraph Checkpointer<br/>structured non-content state, OR encrypted/redacted<br/>content with retention; never raw PII in spans"]:::lgNode
+        T1["T1: Per-Thread Working Set<br/>pinned seal/slice; TTL + size cap; evict on thread end"]:::ragNode
+        T2["T2: Tenant-Scoped Index<br/>chunks + FTS5 + vec_chunks<br/>sqlite-vec exact scan; POC capacity threshold -> PG/pgvector"]:::ragNode
+        T3["T3: Lineage & Ontology Store<br/>rtm_nodes, test_links, commit_edges, ont_types/edges"]:::tddNode
+        T4["T4: Cold Archive & Tombstones<br/>superseded seals, ont vN-1, CI, prior snapshots"]:::infraNode
+    end
+
+    %% ==========================================
+    %% SWIMLANE 4: DELIVERY — TDD WIRED CODING (PH04)
+    %% ==========================================
+    subgraph S4["4. Delivery — TDD Wired Coding (PH04) + Idempotent Change Inbox"]
+        CmdInbox["Idempotent Change Inbox<br/>dedupe (release_id, request_id)<br/>delivery workflow is SOLE writer of seals/release"]:::daNode
+        ChangeRouter{"Delivery ChangeRouter<br/>attaches waiver/CR budget; idempotent"}:::lgNode
+        ContractDeltaCheck{"Contract/ontology delta?<br/>tests, verbs, schemas, slice"}:::policyNode
+
+        subgraph PH04_Sub["PH04: Red-Green-Refactor Coding Loop"]
+            PH04_In(["PH04 Entry: pin seal_version + ont_v + slice_hash<br/>mount sealed tests read-only; or approved WaiverRecord"]):::docNode
+            TestRunner["TestRunner — sandboxed, sealed tests ONLY<br/>auto-allowlisted sealed test commands<br/>signed baseline + test evidence; no network/secrets"]:::sandboxNode
+            RedGate{"Red Baseline<br/>Verified?"}:::tddNode
+            RedWaiver{{"RedWaiver HITL<br/>scope/expiry -> ledger"}}:::hitlGate
+            RepoExp["PH04-S4EXP: RepoExplorer<br/>scoped context + failing tests"]:::subNode
+            Coder["PH04-S4BLD: Coder Agent<br/>implement via typed actions only"]:::sandboxNode
+            TamperGuard{"Test & Ont Hash Unchanged<br/>& No Tamper?"}:::tddNode
+            MutationPolicy["MutationPolicy (distinct from ShellPolicy)<br/>tamper -> hard hold; accidental protected edit -> denied + counted"]:::policyNode
+            SecVerify["SecVerify<br/>consumes signed runner evidence<br/>Unit / Lint / SAST / Red->Green"]:::subNode
+            ReflectEval{"All Sealed Tests<br/>Green?"}:::lgNode
+            CodeBreaker["CodeBreaker<br/>1-2: Coder / 3: SupReview / 4+: Hold"]:::policyNode
+            CodeSupReview["SupervisorReview: Coding (advisory)<br/>separate from ShellGate"]:::supNode
+            CmdPolicy["CmdPolicy-as-Code<br/>allowlisted sealed build -> auto; elevated/network -> ShellGate"]:::policyNode
+            SupShell["Supervisor: Build/Shell Policy (context: S4)"]:::supNode
+            ShellGate{{"PH04-S4SHL: ShellGate<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+            ShellNorm["Normalize + Audit"]:::policyNode
+            ShellEval{"ShellGate Router"}:::lgNode
+            BuildRunner["Sandboxed BuildRunner (ExecSandbox)<br/>sealed build + signed artifact/report<br/>egress denied; no secrets"]:::sandboxNode
+            DocSealShell["Build Artifact Seal<br/>attach evidence IDs + signer (build key)"]:::docNode
+        end
+    end
+
+    %% ==========================================
+    %% SWIMLANE 5: LIVE OPS — SEPARATE LONG-RUNNING WORKFLOW
+    %% ==========================================
+    subgraph S5["5. Live Ops & Change — SEPARATE LONG-RUNNING WORKFLOW (PH06/PH07)"]
+        OpsRouter{"OpsRouter: idempotent per release<br/>start ops iff no active session; else refresh seal pointer"}:::lgNode
+        OpsIn(["Ops Workflow Start / Refresh<br/>from ReleaseDeployed"]):::docNode
+        LiveOps["PH06-S4OPS: Live Ops & SLOs"]:::opsLoop
+        Monitor["PH07-S4MON: Telemetry<br/>aggregates + gap signals"]:::opsLoop
+        EventClass{"Event & Change Classifier"}:::policyNode
+        TuningBreaker["TuningBreaker<br/>1-2: bounded apply / 3: SupChange / 4+: Hold"]:::policyNode
+        TuningPolicy["Bounded Tuning Policy<br/>param allowlist/range; audit event; auto-rollback"]:::policyNode
+        IncDetect["Incident Detected"]:::holdNode
+        IncTriage["PH07-INC: Triage & Repro"]:::daNode
+        RollbackEval{"Rollback or Hotfix?"}:::lgNode
+        ExecRollback["ExecRollback to sealed release + prior ont snapshot<br/>writes RollbackSeal; invalidates bad release"]:::holdNode
+        EmergGate{{"Emergency Hotfix Gate<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+        EmergNorm["Normalize + Fast-Track<br/>create WaiverRecord(scope, expiry, approver); seal_status=WAIVED"]:::policyNode
+        EmergEval{"Emergency Router"}:::lgNode
+        HotfixCmd[["Command: HotfixRequested<br/>release_id + waiver_id + repro_test_id<br/>(no direct jump into PH04)"]]:::daNode
+        PIR["PIR & Backfill — MANDATORY<br/>regression tests + ont delta; closure blocked while open"]:::tddNode
+        SupChange["Supervisor: Ops/Change (context: S5)"]:::supNode
+        ChangeGate{{"Change / Closure Gate<br/>interrupt() -> ApprovalLedger"}}:::hitlGate
+        ChangeNorm["Normalize + Audit"]:::policyNode
+        ChangeEval{"Change Router"}:::lgNode
+        CRBreaker["CR Budget Guard (counted)<br/>max_cr_per_release / max_cr_per_30d"]:::policyNode
+        LowRiskCRCmd[["Command: ChangeRequested (low-risk)<br/>release_id + request_id + CR budget"]]:::subNode
+        HighRiskCRCmd[["Command: ChangeRequested (high-risk)<br/>routes to PH02 Charter"]]:::daNode
+        DocSealOps["Closure Seal<br/>signed closure decision + ledger"]:::docNode
+    end
+
+    %% ==========================================
+    %% OBSERVABILITY PLANE — OTEL-NATIVE IN NEXT.JS BFF
+    %% ==========================================
+    subgraph ObsBff["Observability Plane — OpenTelemetry-Native in Next.js BFF (D1-D8)"]
+        ModelGw["Model Gateway / Token Interceptor (D4)<br/>PII redaction (local SLM); encrypted surrogate vault (RBAC rehydration)<br/>usage + cost attribution; routing + GOVERNED fallback<br/>cache key: tenant + model + model_version + prompt_version +<br/>prompt_hash + ont_version + slice_hash + tool_schema_version<br/>versioned prompt compression"]:::gwNode
+        OtelSdk["OTel SDK in BFF (D1, D2)<br/>instrumentation.ts -> single provider<br/>attribute ALLOWLIST: deny prompt/completion/tool payloads;<br/>scrub exceptions/events; content_redaction.status"]:::otelNode
+        BffOtlpRoute["BFF OTLP Ingest — POST /api/otel/v1/traces<br/>authn + tenant scope + schema validation + size/rate limits"]:::otelNode
+        GenAiProc["GenAiSpanProcessor (D3)<br/>OpenInference -> GenAI semconv; redaction verify"]:::otelNode
+        CostProc["TokenCostProcessor (D4)<br/>pricing table versioned; actual cost attribution"]:::otelNode
+        SqliteSpanStore["SqliteSpanStore (D5)<br/>spans table (OTLP JSON attrs)<br/>append-only + hash-chain/signed batches<br/>retention + sampling policy"]:::otelNode
+        TraceAdapter["AgentPrism TraceViewer (D6)<br/>openTelemetrySpanAdapter (OTLP JSON -> span tree)<br/>links to approval_id / seal_id / thread_id"]:::otelNode
+        CostDash["Cost & Onto Dashboards (D7)<br/>CostByPhase, ModelMix, SliceMiss,<br/>CacheHitRate, BreakerFreq"]:::bizNode
+        EvalFeed["EvalReview & Aggregate Review (metadata only; NO content replay)<br/>reads aggregates -> proposes policy / ont / threshold changes<br/>versioned PR + human approval + ledger + rollback"]:::bizNode
+        N_D8["D8 ENFORCED AT ALL EXITS<br/>Content never leaves ModelGw: no prompt/completion/tool payloads/exception text<br/>T0a: structured state OR encrypted/redacted content with retention<br/>Spans: usage, model, cost, hashes, ont.version, slice_hash, IDs,<br/>approval/seal/trace links only. No PII.<br/>Content replay only via separate opt-in audited BreakGlassVault."]:::noteStyle
+    end
+
+    %% ==========================================
+    %% LIFECYCLE FLOWS — S1 / GATE 1
+    %% ==========================================
+    PH01_Intake --> PH02_Charter --> Sup1 --> Gate1_HITL
+    Gate1_HITL ==> Gate1_Norm --> Gate1_Eval
+    Gate1_Eval -->|"APPROVE"| DocSeal1
+    Gate1_Eval -->|"REVISE (counted)"| PH02_Charter
+    Gate1_Eval -->|"HOLD (origin: Gate1)"| HoldRouter
+    Gate1_Eval -->|"REJECT (terminal)"| ClosedRejected
+    Gate1_Eval -.->|"REVISE budget check"| AttemptBudget
+    DocSeal1 --> PH03_In
+
+    %% ==========================================
+    %% LIFECYCLE FLOWS — PH03 / CONTRACT AMENDMENT
+    %% ==========================================
+    PH03_In --> PH03_Lead
+    PH03_Lead --> TddSpec & OntBind & ArchRev & SecThreat & CompRev
+    TddSpec & OntBind & ArchRev & SecThreat & CompRev --> PH03_Agg
+    PH03_Agg --> Sup2
+    OntBind -.->|"propose candidate (not live)"| OntCandidate
+    PH03_Agg -.->|"draft tags"| DraftQuarantine
+    ReSealScope -->|"tests_only"| TestAmendment
+    ReSealScope -->|"ontology"| OntologyEvo
+    ReSealScope -->|"design / full"| PH03_Lead
+    ReSealScope -.->|"mark prior seal STALE"| SealIngest
+    ReSealScope -.->|"stale-pin signal"| CtxBroker
+    TestAmendment -->|"new sealed test contract vN+1"| DocSeal2
+    TestAmendment ==>|"append test-seal approval"| GovLog
+
+    %% ==========================================
+    %% LIFECYCLE FLOWS — GATE 2
+    %% ==========================================
+    Sup2 --> Gate2_HITL
+    Gate2_HITL ==> Gate2_Norm --> Gate2_Eval
+    Gate2_Eval -->|"APPROVE"| DocSeal2
+    Gate2_Eval -->|"REVISE (counted)"| PH03_Lead
+    Gate2_Eval -->|"HOLD (origin: Gate2)"| HoldRouter
+    Gate2_Eval -->|"REJECT (terminal)"| ClosedRejected
+    Gate2_Eval -.->|"REVISE budget check"| AttemptBudget
+    DocSeal2 --> SealResume
+    SealResume -->|"initial / design / full / code_defect"| PH04_In
+    SealResume -->|"tests_only backfill / ontology-only"| QaLead
+
+    %% ==========================================
+    %% LIFECYCLE FLOWS — PH04 CODING LOOP
+    %% ==========================================
+    PH04_In --> TestRunner
+    TestRunner -->|"Red baseline evidence"| RedGate
+    RedGate -->|"Red Confirmed"| RepoExp
+    RedGate -->|"Missing / False Green"| DefectClassify
+    RedGate -->|"Waiver requested"| RedWaiver
+    RedWaiver -->|"APPROVE (recorded, expiring)"| RepoExp
+    RedWaiver ==>|"DENY"| DefectClassify
+    RedWaiver ==>|"HOLD"| HoldRouter
+    RepoExp --> Coder --> TamperGuard
+    TamperGuard -->|"Pass: hash unchanged, no tamper"| SecVerify
+    TamperGuard -->|"Hash mismatch / tamper signal"| MutationPolicy
+    MutationPolicy ==>|"Tamper: hard hold"| SecurityHold
+    MutationPolicy -->|"Accidental protected edit denied (counted)"| CodeBreaker
+    SecurityHold ==>|"record origin + security incident"| HoldRouter
+    SecVerify <-->|"sealed tests / lint / SAST via sealed commands"| TestRunner
+    TestRunner -->|"signed test evidence"| ReflectEval
+    SecVerify -->|"verified result"| ReflectEval
+    ReflectEval -->|"Fail (assertion/diff)"| CodeBreaker
+    ReflectEval -->|"Green"| CmdPolicy
+    CodeBreaker -->|"1-2"| Coder
+    CodeBreaker -->|"3: SupReview"| CodeSupReview
+    CodeBreaker ==>|"4+ / cap"| HoldRouter
+    CodeSupReview -->|"approved retry with plan"| Coder
+    CodeSupReview ==>|"hold"| HoldRouter
+    CodeBreaker -.->|"atomic inc"| AttemptBudget
+    CmdPolicy -->|"Allowlisted sealed build"| BuildRunner
+    CmdPolicy -->|"Needs approval"| SupShell
+    SupShell --> ShellGate
+    ShellGate ==> ShellNorm --> ShellEval
+    ShellEval -->|"APPROVE (argv hash, scope, expiry)"| BuildRunner
+    ShellEval -->|"REVISE"| Coder
+    ShellEval ==>|"HOLD"| HoldRouter
+    BuildRunner -->|"signed artifact + build/test report"| DocSealShell
+
+    %% ==========================================
+    %% LIFECYCLE FLOWS — PH05 / GATE 3
+    %% ==========================================
+    DocSealShell --> QaLead
+    QaLead --> FuncQA & NonFuncQA
+    FuncQA & NonFuncQA --> QaPolicy
+    QaPolicy --> QaEval
+    QaEval -->|"Harness / Flake issue"| QaBreaker
+    QaBreaker -->|"1-2"| QaLead
+    QaBreaker ==>|"3+"| HoldRouter
+    QaBreaker -.->|"atomic inc"| AttemptBudget
+    QaEval -->|"Defect (any class)"| DefectClassify
+    QaEval -->|"PASS + RTM & Ont OK + QA signature"| Sup3
+    Sup3 --> Gate3_HITL
+    Gate3_HITL ==> Gate3_Norm --> Gate3_Eval
+    Gate3_Eval -->|"APPROVE"| DocSeal3
+    Gate3_Eval -->|"REVISE / Defects (counted)"| DefectClassify
+    Gate3_Eval -->|"HOLD (origin: Gate3)"| HoldRouter
+    Gate3_Eval -->|"REJECT (terminal)"| ClosedRejected
+    Gate3_Eval -.->|"REVISE budget check"| AttemptBudget
+
+    %% ==========================================
+    %% UNIFIED DEFECT ROUTING (ALL CLASSES COUNTED)
+    %% ==========================================
+    DefectClassify -->|"all classes: inc + check"| DefectBreaker
+    DefectBreaker -->|"code 1-2: pin test"| TestAmendment
+    DefectBreaker -->|"design / contract 1-2: re-author"| PH03_Lead
+    DefectBreaker -->|"ontology 1-2: candidate"| OntologyEvo
+    DefectBreaker -->|"3: SupReview"| DefectSupReview
+    DefectBreaker ==>|"4+ / cap"| HoldRouter
+    DefectBreaker -.->|"atomic inc"| AttemptBudget
+    DefectSupReview -->|"approved code re-plan"| PH04_In
+    DefectSupReview -->|"approved design/contract re-plan"| PH03_Lead
+    DefectSupReview -->|"approved ontology re-plan"| OntologyEvo
+    DefectSupReview ==>|"hold"| HoldRouter
+
+    %% ==========================================
+    %% CHANGE COMMANDS — OPS TO DELIVERY (NO DIRECT JUMPS)
+    %% ==========================================
+    HotfixCmd & LowRiskCRCmd & HighRiskCRCmd --> CmdInbox
+    CmdInbox --> ChangeRouter
+    ChangeRouter -->|"HotfixRequested + WaiverRecord -> new release version"| PH04_In
+    ChangeRouter -->|"Low-Risk CR"| ContractDeltaCheck
+    ChangeRouter -->|"High-Risk CR"| PH02_Charter
+    ContractDeltaCheck -->|"No: within sealed contract"| PH04_In
+    ContractDeltaCheck -->|"Yes: amendment required"| ReSealScope
+
+    %% ==========================================
+    %% OPS WORKFLOW — RELEASE EVENT, INCIDENTS, PIR, CHANGE
+    %% ==========================================
+    DocSeal3 ==>|"ReleaseDeployed(release_id, version, change_type)"| OpsRouter
+    OpsRouter --> OpsIn --> LiveOps --> Monitor --> EventClass
+    OpsRouter -->|"HOTFIX deployed or rollback completed (mandatory, idempotent per release)"| PIR
+    EventClass ==>|"Outage / Security"| IncDetect
+    EventClass ==>|"Emergency"| EmergGate
+    EventClass -->|"Tuning"| TuningBreaker
+    EventClass -->|"CR / Closure"| SupChange
+
+    TuningBreaker -.->|"atomic inc"| AttemptBudget
+    TuningBreaker -->|"1-2"| TuningPolicy
+    TuningBreaker ==>|"3: SupChange"| SupChange
+    TuningBreaker ==>|"4+ / cap"| HoldRouter
+    TuningPolicy -->|"apply bounded tuning + audit + rollback trigger"| LiveOps
+    TuningPolicy -.->|"audit event"| GovLog
+
+    IncDetect --> IncTriage --> RollbackEval
+    RollbackEval ==>|"Rollback"| ExecRollback
+    ExecRollback ==>|"RollbackSeal: ledger + OTel span"| GovLog
+    ExecRollback ==>|"supersede/tombstone bad release + stale pins"| SealIngest
+    ExecRollback -.->|"prior ont snapshot"| T4
+    ExecRollback -->|"PIR mandatory"| PIR
+
+    RollbackEval ==>|"Hotfix"| EmergGate
+    EmergGate ==> EmergNorm --> EmergEval
+    EmergNorm ==>|"WaiverRecord (scope, expiry, approver)"| GovLog
+    EmergNorm -.->|"open waiver tracked"| ReleaseAgg
+    EmergEval -->|"APPROVE"| HotfixCmd
+    EmergEval ==>|"HOLD"| HoldRouter
+
+    PIR -->|"backfill / re-baseline"| ReSealScope
+    PIR -->|"stabilized: closure blocked while PIR open"| LiveOps
+    PIR -.->|"PIR record"| GovLog
+    PIR -.->|"open PIR tracked"| ReleaseAgg
+    PIR -.->|"ont delta"| GapAgg
+
+    SupChange --> ChangeGate ==> ChangeNorm --> ChangeEval
+    ChangeEval -->|"Low-Risk CR"| CRBreaker
+    CRBreaker -.->|"atomic inc"| AttemptBudget
+    CRBreaker -->|"OK"| LowRiskCRCmd
+    CRBreaker ==>|"Cap"| HoldRouter
+    ChangeEval -->|"High-Risk CR"| HighRiskCRCmd
+    ChangeEval -->|"DEFER"| LiveOps
+    ChangeEval ==>|"HOLD"| HoldRouter
+    ChangeEval -->|"APPROVE Closure"| ClosureReadiness
+    ClosureReadiness -->|"READY"| DocSealOps
+    ClosureReadiness -->|"NOT READY: remediate"| SupChange
+    DocSealOps --> PH08_Closure
+    PH08_Closure -->|"normal closure"| ClosedDone
+    PH08_Closure -->|"if cancellation"| ClosedCancelled
+
+    %% ==========================================
+    %% HOLD RECOVERY — ORIGIN-AWARE, ARCHIVED CANCEL
+    %% ==========================================
+    HoldRouter -->|"persist / read HoldRecord"| HoldStore
+    HoldRouter ==>|"append hold event + decisions"| GovLog
+    HoldRouter -.->|"open hold tracked"| ReleaseAgg
+    HoldRouter -.->|"SLA / budget expired: supervisor escalation"| SupSvc
+    HoldRouter -->|"origin Gate1: revise charter"| PH02_Charter
+    HoldRouter -->|"origin CR/Tuning/Ops: change decision"| SupChange
+    HoldRouter -->|"delivery / defect / ontology: remediation"| HoldRemediate
+    HoldRouter ==>|"CANCEL: archive first"| PH08_Closure
+    HoldRemediate -->|"tests_only"| TestAmendment
+    HoldRemediate -->|"ontology"| OntologyEvo
+    HoldRemediate -->|"design / full"| PH03_Lead
+    HoldRemediate -->|"verify / resume (PH05)"| QaLead
+
+    %% ==========================================
+    %% ONTOLOGY EVOLUTION & ACTION BOUNDARY
+    %% ==========================================
+    Monitor -.->|"gap signals"| GapAgg
+    GapAgg --> OntologyEvo
+    OntologyEvo -->|"propose delta"| OntCandidate
+    OntCandidate --> GoldenEval
+    GoldenEval -->|"PASS: candidate eval report"| Gate2_HITL
+    GoldenEval -->|"FAIL"| OntBreaker
+    OntBreaker -->|"1-2: candidate retry"| OntologyEvo
+    OntBreaker ==>|"3+"| HoldRouter
+    OntBreaker -.->|"atomic inc"| AttemptBudget
+    SliceCompiler <-->|"live signed version only"| OntRegistry
+    SliceCompiler -->|"compiled read-only slice + pinned hash"| CtxBroker
+    SealIngest -->|"promote approved ont_v only"| OntRegistry
+    OntRegistry -.->|"persist vN snapshot"| T3
+
+    Coder & FuncQA & NonFuncQA & TestRunner & BuildRunner & Monitor -.->|"typed action request"| ActionValidator
+    ActionValidator -.->|"preconditions / RBAC"| PolicyEng
+    ActionValidator -->|"validated action + signed token"| McpGw
+
+    %% ==========================================
+    %% RAG READ / WRITE PATHS
+    %% ==========================================
+    PH01_Intake & PH02_Charter & PH03_Lead & TddSpec & OntBind & RepoExp & Coder & QaLead & FuncQA & NonFuncQA & Sup1 & Sup2 & Sup3 & SupShell & SupChange & IncTriage & HoldRemediate -.->|"scoped retrieval (pinned seal/ont/slice)"| CtxBroker
+    CtxBroker -->|"lineage query"| GraphQuery
+    CtxBroker -->|"semantic query"| HybridRerank
+    CtxBroker <-->|"thread working set (TTL + size cap)"| T1
+    GraphQuery <-->|"bounded recursive CTE"| T3
+    HybridRerank <-->|"tenant index"| T2
+    T4 -.->|"cold fallback"| HybridRerank
+
+    DraftQuarantine -.->|"promotion only via sealed envelope"| SealIngest
+    DocSeal1 & DocSeal2 & DocSeal3 & DocSealShell & DocSealOps ==>|"sealed envelope (sha256)"| SealIngest
+    SealIngest -->|"upsert sealed notes (current version)"| T1
+    SealIngest -->|"index & supersede previous"| T2
+    SealIngest -->|"update lineage + ont edges"| T3
+    SealIngest -->|"demote / tombstone older versions"| T4
+
+    %% ==========================================
+    %% GOVERNANCE SOURCE OF TRUTH, AGGREGATE, BUDGET
+    %% ==========================================
+    Gate1_Eval & Gate2_Eval & Gate3_Eval & ShellEval & EmergEval & ChangeEval & RedWaiver -.->|"approval record (append)"| GovLog
+    DocSeal1 & DocSeal2 & DocSeal3 & DocSealShell & DocSealOps ==>|"append signed seal event + ledger"| GovLog
+    DocSeal1 & DocSeal2 & DocSeal3 & DocSealShell -->|"update current seal / version"| ReleaseAgg
+    GovLog -->|"projection (rebuildable)"| T0b
+    CodeBreaker & QaBreaker & DefectBreaker & CRBreaker & TuningBreaker & OntBreaker -->|"atomic inc + check"| AttemptBudget
+    AttemptBudget -.->|"budget events"| GovLog
+
+    ReleaseAgg -.->|"closure state: holds, waivers, PIRs, RTM"| ClosureReadiness
+    ReleaseAgg -.->|"closure trigger (end-of-life / release close)"| SupChange
+    ReleaseAgg -.->|"pin release / seal / waiver state"| PH04_In
+    ReleaseAgg -.->|"open waivers / PIRs"| Gate3_Norm
+
+    %% ==========================================
+    %% SUPERVISORS & POLICY
+    %% ==========================================
+    Sup1 & Sup2 & Sup3 & SupShell & SupChange -.->|"isolated invocation context"| SupSvc
+    SupSvc -.->|"per-phase RBAC / tools"| PolicyEng
+    Gate1_Norm & Gate2_Norm & Gate3_Norm & ShellNorm & EmergNorm & ChangeNorm & CmdPolicy & MutationPolicy & QaPolicy & EventClass & TuningPolicy -.->|"policy checks"| PolicyEng
+
+    %% ==========================================
+    %% CHECKPOINTER & TRACE-TO-LEDGER CORRELATION
+    %% ==========================================
+    Gate1_HITL & Gate2_HITL & Gate3_HITL & ShellGate & EmergGate & ChangeGate & RedWaiver -.->|"checkpoint (redacted state per policy)"| T0a
+
+    %% ==========================================
+    %% OTEL-NATIVE OBSERVABILITY FLOW (D1-D8)
+    %% ==========================================
+    PH01_Intake & PH02_Charter & Sup1 & Sup2 & Sup3 & SupSvc & PH03_Lead & TddSpec & OntBind & ArchRev & SecThreat & CompRev & RepoExp & Coder & QaLead & FuncQA & NonFuncQA & IncTriage & SupShell & SupChange -.->|"LLM calls"| ModelGw
+    ModelGw -->|"content-free gen_ai spans + token/cost attrs"| OtelSdk
+
+    CtxBroker & SealIngest & PolicyEng & ActionValidator & AttemptBudget & HoldRouter & OntologyEvo & SliceCompiler & GraphQuery & HybridRerank -.->|"manual + ont spans (allowlisted attrs)"| OtelSdk
+    Gate1_Norm & Gate2_Norm & Gate3_Norm & ShellNorm & EmergNorm & ChangeNorm -.->|"gate spans"| OtelSdk
+
+    OtelSdk -->|"span batches"| GenAiProc
+    BffOtlpRoute -->|"validated OTLP batches (same processor chain)"| GenAiProc
+    GenAiProc --> CostProc --> SqliteSpanStore
+
+    SqliteSpanStore -->|"OTLP JSON"| TraceAdapter
+    SqliteSpanStore -->|"SQL aggregate"| CostDash
+    SqliteSpanStore -->|"SQL aggregate (metadata only)"| EvalFeed
+    GovLog -.->|"approval / seal / trace correlation IDs"| TraceAdapter
+
+    EvalFeed -.->|"approved policy change (versioned PR + ledger)"| PolicyEng
+    EvalFeed -.->|"ont gap candidate"| GapAgg
+    EvalFeed -.->|"threshold / budget config (versioned, approved)"| AttemptBudget
+
+    %% ==========================================
+    %% NOTES
+    %% ==========================================
+    N_D8 -.- ModelGw
+    N_D8 -.- OtelSdk
+    N_D8 -.- T0a
+    N_View["DSF-19 note: this is the consolidated comparison view.<br/>For implementation docs, split into:<br/>1 Lifecycle & Gates, 2 Platform & Data, 3 Observability."]:::noteStyle
+    N_View -.- ReleaseAgg

@@ -1,0 +1,59 @@
+---
+title: RIMORA-v1.5 — View 4/4 · OTel-Native BFF & Governed Policy Feedback
+---
+flowchart TD
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+    classDef otelNode fill:#082f49,stroke:#22d3ee,color:#ecfeff
+    classDef bizNode fill:#365314,stroke:#a3e635,color:#f7fee7
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+
+    Agents(["All LLM agent nodes<br/>(Views 1–2)"]):::eventNode
+    Services(["CtxBroker · SealIngest · PolicyEng · McpGw<br/>GraphQuery · HybridRerank · ActionValidator<br/>SliceCompiler · OntologyEvo · OntPublish"]):::infraNode
+    GateNorms(["All *_Norm gate nodes"]):::infraNode
+    Runtime(["Agent runtime producers<br/>ExecSandbox · Monitor"]):::eventNode
+
+    subgraph Gateway["D8 Boundary — Model Gateway"]
+        ModelGw["Model Gateway / Token Interceptor (D4)<br/>• PII redaction (local SLM)<br/>• per-tenant HMAC prompt/response hashes<br/>• token accounting · cost attribution<br/>• routing + fallback + cache · compression"]:::gwNode
+        Vault["Encrypted Redacted Content Vault<br/>SEPARATE store · short TTL<br/>break-glass RBAC + audit"]:::ledgerNode
+    end
+
+    OtelSdk["OTel SDK in BFF (D1, D2)<br/>instrumentation.ts → single provider<br/>GenAI semconv + rimora.* + ont.*<br/>+ policy_version attr"]:::otelNode
+    GenAiProc["GenAiSpanProcessor (D3)<br/>canonical schema + dedupe key"]:::otelNode
+    CostProc["TokenCostProcessor (D4)<br/>rimora.cost_usd from pricing table"]:::otelNode
+    Store["SqliteSpanStore (D5)<br/>spans table (OTLP JSON attrs)<br/>append-only triggers<br/>buffered async writer"]:::otelNode
+    Ingest["BFF OTLP Ingest<br/>POST /api/otel/v1/traces<br/>auth + rate limit + payload cap"]:::otelNode
+    TraceAdapter["AgentPrism TraceViewer (D6)<br/>openTelemetrySpanAdapter"]:::otelNode
+    CostDash["Cost & Ont Dashboards (D7)<br/>CostByPhase | ModelMix | SliceMiss<br/>CacheHitRate | BreakerFreq"]:::bizNode
+    TraceReplay["TraceReplay (metadata-only)<br/>reads aggregates → proposes"]:::bizNode
+    BudgetGuard{"BudgetGuard<br/>per-run token + cost cap<br/>runtime kill-switch"}:::policyNode
+    PolicyGate{{"PolicyVersion Gate<br/>interrupt() → ApprovalLedger<br/>policy_version + effective-from + rollback"}}:::hitlGate
+    Ledger(["→ View 3: ApprovalLedger"]):::ledgerNode
+    Policy(["→ View 3: PolicyEng / breakers / OntologyEvo"]):::policyNode
+    Hold(["→ View 1: HoldDelivery"]):::holdNode
+
+    Agents -.->|"LLM call"| ModelGw
+    ModelGw -.- Vault
+    ModelGw -.->|"budget check"| BudgetGuard
+    ModelGw -->|"gen_ai spans + token attrs"| OtelSdk
+    Services -.->|"manual + ont spans"| OtelSdk
+    GateNorms -.->|"gate spans"| OtelSdk
+    Runtime -.->|"OTLP export (v1.4 missing)"| Ingest
+    OtelSdk --> GenAiProc --> CostProc --> Store
+    Ingest -->|"persistOtlpBatch"| Store
+    Store -->|"OTLP JSON"| TraceAdapter
+    Store -->|"SQL aggregate"| CostDash
+    Store -->|"SQL aggregate"| TraceReplay
+    TraceReplay -.->|"ALL proposals"| PolicyGate
+    PolicyGate -->|"approved policy_version"| Policy
+    PolicyGate -.->|"audit record"| Ledger
+    BudgetGuard ==>|"cap"| Hold
+
+    N1["D8 (restated): prompt/response content is NEVER written to span, log,<br/>analytics, checkpoint, or replay stores. The gateway still sends content to an<br/>approved model endpoint. Spans carry only: gen_ai.usage.*, gen_ai.request.model,<br/>rimora.cost_usd, per-tenant HMAC prompt/response hashes, ont.version,<br/>ont.slice_hash, policy_version, tenant/workflow/agent/phase IDs. No PII. No IP."]:::eventNode
+    N2["Prod path: OTel Collector with backpressure + auth + tenant binding<br/>instead of Next.js BFF as durable telemetry backbone.<br/>SQLite POC split: governance_state.db | rag_index.db | observability_spans.db"]:::eventNode
+    ModelGw -.- N1
+    N1 -.- N2

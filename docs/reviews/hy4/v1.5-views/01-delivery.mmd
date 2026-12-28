@@ -1,0 +1,150 @@
+---
+title: RIMORA-v1.5 — View 1/4 · Delivery StateGraph (Control Plane)
+---
+flowchart TD
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef sandboxNode fill:#172554,stroke:#60a5fa,color:#eff6ff
+    classDef qaNode fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+    classDef terminal fill:#111827,stroke:#64748b,color:#e2e8f0
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+
+    Intake[["PH01 Intake<br/>delivery_intent.mode"]]:::docNode
+    Intent{"Intent Mode Router<br/>NEW | ENHANCEMENT | BUG_FIX"}:::policyNode
+    Charter[["PH02 Charter<br/>Scope + SLA + Test/Token Budget"]]:::docNode
+    Gate1{{"Gate 1 HITL<br/>interrupt + timeout"}}:::hitlGate
+    Norm1["Normalize + Verify sig + request_hash"]:::policyNode
+    R1{"Gate 1 Router"}:::lgNode
+    RevB1{"RevBreaker1"}:::policyNode
+    Seal1["DocSeal1"]:::docNode
+
+    Lead["PH03 Design Lead"]:::docNode
+    OntBind["OntBind → Candidate Ontology"]:::ontNode
+    TddSpec["TddSpec (against bound slice)"]:::tddNode
+    Reviews["Stage 3B: Arch / Sec / GRC fan-out<br/>all-must-complete join + timeout"]:::qaNode
+    Agg["PH03 Aggregator<br/>RTM → Test IDs + Ont vN"]:::docNode
+    Amend["Contract Amendment<br/>re-hash → DocSeal_Delta<br/>waiver_ref + ttl + parent_seal_id"]:::tddNode
+    RevB2{"RevBreaker2"}:::policyNode
+    Gate2{{"Gate 2 HITL"}}:::hitlGate
+    Norm2["Normalize + Verify sig + SHA + Ont"]:::policyNode
+    R2{"Gate 2 Router"}:::lgNode
+    Seal2["DocSeal2 SEALED<br/>suite_sha256 + ont_v + slice_hash<br/>+ quarantine_list_hash"]:::docNode
+
+    Pin(["PH04 Entry<br/>PinBuildContext → T0b"]):::docNode
+    Red{"Red Baseline Verified?"}:::tddNode
+    RedWaiver{{"Red Waiver Gate"}}:::hitlGate
+    Coder["Coder"]:::sandboxNode
+    Cmd{"Shell Policy BEFORE execution<br/>denies action-governed ops"}:::policyNode
+    Shell{{"ShellGate HITL"}}:::hitlGate
+    ShellR{"Shell Router<br/>APPROVE | REVISE | REJECT | HOLD"}:::lgNode
+    Sandbox["ExecSandbox — SINGLE execution env<br/>Unit | Lint | SAST | Red→Green<br/>pinned image · timeouts · egress"]:::sandboxNode
+    Tamper{"Post-exec hash recheck<br/>vs PINNED values"}:::tddNode
+    Integrity["Integrity Incident<br/>audit + HARD STOP"]:::holdNode
+    Reflect{"All Sealed Tests Green?<br/>(signed report)"}:::lgNode
+    CodeBreaker{"Coding Breaker<br/>1-2 | 3 | 4+"}:::policyNode
+    EscGate{{"Code Escalation Gate<br/>RETRY_WITH_GUIDANCE | HOLD | ABORT"}}:::hitlGate
+    SealShell["DocSealShell<br/>verified success only"]:::docNode
+
+    QaLead["PH05 QA Lead"]:::qaNode
+    QA["Functional + Non-Functional QA<br/>HOTFIX: targeted only"]:::qaNode
+    Quar["FlakeQuarantineProposal<br/>metadata · cap ≤2% · no CRITICAL"]:::policyNode
+    QaPolicy["TDD & Ont QA Policy Gate"]:::policyNode
+    QaEval{"PH05 Triage"}:::lgNode
+    QaBreaker{"QA Breaker"}:::policyNode
+    Classify{"Defect Classifier<br/>code | ontology | design | contract | tdd_baseline"}:::policyNode
+    DefBreaker{"DefectBreaker (ALL categories)<br/>category-scoped counters"}:::policyNode
+    Sup3["Supervisor: Release Pack"]:::supNode
+    Gate3{{"Gate 3 HITL"}}:::hitlGate
+    Norm3["Normalize + Verify sig<br/>Hash + Ont parity + quarantine caps<br/>Crit Defects == 0 + waiver/approval expiry"]:::policyNode
+    R3{"Gate 3 Router"}:::lgNode
+    Seal3["DocSeal3"]:::docNode
+
+    Hold["HoldDelivery (state in T0b)<br/>held_from, allowed_resume_targets,<br/>invalidation_set, retry_budget"]:::holdNode
+    Remediate["Remediation Router (by impact)<br/>code | harness | contract | design<br/>ontology | charter | ops"]:::policyNode
+    Cancel{{"Cancel Gate HITL"}}:::hitlGate
+    EscBreaker{"Hold Escalation Breaker (time-box)"}:::policyNode
+    Closure[["PH08 Closure + Archive"]]:::docNode
+    Cancelled(["Closed: Cancelled / Rejected"]):::terminal
+    OpsEvent(["→ View 2: ReleaseEventDispatcher"]):::eventNode
+
+    Intake --> Intent
+    Intent -->|"NEW"| Charter --> Gate1 ==> Norm1 --> R1
+    Intent -->|"ENHANCEMENT"| Lead
+    Intent -->|"BUG_FIX"| TddSpec
+    R1 -->|"APPROVE"| Seal1 --> Lead
+    R1 -->|"REVISE"| RevB1
+    RevB1 -->|"under cap"| Charter
+    RevB1 ==>|"cap"| Hold
+    R1 ==>|"HOLD"| Hold
+    R1 ==>|"REJECT"| Closure --> Cancelled
+
+    Lead --> OntBind --> TddSpec --> Reviews --> Agg --> Gate2 ==> Norm2 --> R2
+    OntBind -.->|"bound slice"| Agg
+    R2 -->|"APPROVE"| Seal2 --> Pin
+    R2 -->|"REVISE"| RevB2
+    RevB2 -->|"under cap"| Lead
+    RevB2 ==>|"cap"| Hold
+    R2 ==>|"HOLD / REJECT"| Hold
+    R2 -->|"APPROVE (ont-only)"| OpsEvent
+
+    Pin --> Red
+    Amend -->|"pinned new hash"| Pin
+    Red -->|"Red Confirmed"| Coder
+    Red -->|"Waiver requested"| RedWaiver
+    RedWaiver -->|"APPROVE + waiver_ref"| Coder
+    RedWaiver ==>|"REJECT"| Hold
+    Red -->|"Missing / False Green"| Classify
+    Coder -.->|"declared contract change request"| Amend
+    Coder --> Cmd
+    Cmd -->|"Allowlisted"| Sandbox
+    Cmd -->|"Needs Approval"| Shell ==> ShellR
+    ShellR -->|"APPROVE (bound argv+image)"| Sandbox
+    ShellR -->|"REVISE (shell_request_id)"| Shell
+    ShellR ==>|"REJECT / HOLD"| Hold
+    Sandbox -->|"build failure / denial"| CodeBreaker
+    Sandbox --> Tamper
+    Tamper -->|"Pass"| Reflect
+    Tamper ==>|"surreptitious edit"| Integrity ==> Hold
+    Reflect -->|"Green"| SealShell --> QaLead
+    Reflect -->|"Fail"| CodeBreaker
+    CodeBreaker -->|"1-2"| Coder
+    CodeBreaker ==>|"3"| EscGate
+    CodeBreaker ==>|"4+"| Hold
+    EscGate -->|"RETRY_WITH_GUIDANCE"| Coder
+    EscGate ==>|"HOLD"| Hold
+    EscGate ==>|"ABORT"| Cancel
+
+    QaLead --> QA --> QaPolicy --> QaEval
+    QaLead -.->|"proposal only"| Quar -.->|"sign-off"| Sup3
+    QaEval -->|"Harness / Flake"| QaBreaker
+    QaBreaker -->|"1-2"| QaLead
+    QaBreaker ==>|"3+"| Hold
+    QaEval -->|"any defect"| Classify --> DefBreaker
+    DefBreaker -->|"1-2: code / contract"| Amend
+    DefBreaker -->|"1-2: design"| Lead
+    DefBreaker -->|"1-2: tdd_baseline"| Red
+    DefBreaker ==>|"3+"| Hold
+    QaEval -->|"PASS + RTM & Ont OK"| Sup3 --> Gate3 ==> Norm3 --> R3
+    R3 -->|"APPROVE"| Seal3 --> OpsEvent
+    R3 -->|"REVISE / Defects"| Classify
+    R3 ==>|"HOLD / REJECT"| Hold
+
+    Hold --> Remediate
+    Remediate -->|"code / harness"| Pin
+    Remediate -->|"contract (tests_only)"| Amend
+    Remediate -->|"design | full"| Lead
+    Remediate -->|"Re-Eval (via PH05)"| QaLead
+    Remediate -->|"charter"| Charter
+    Hold ==>|"Escalate"| EscBreaker
+    EscBreaker -->|"under cap"| Gate1
+    EscBreaker ==>|"cap"| Cancel
+    Hold ==>|"CANCEL"| Cancel ==> Closure
+
+    Note["Every HITL: request_hash → GateRequest → ApprovalLedger.<br/>Every Norm: verify sig + decision at RESUME.<br/>All LLM calls → [LLM] ModelGw; all state-changing tools → [MCP] ActionValidator → McpGw."]:::eventNode
+    Gate1 -.- Note
