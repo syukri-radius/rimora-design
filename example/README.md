@@ -226,9 +226,8 @@ A zero-dependency Node 22+ `node:test` verification suite validates **both** liv
 
 ```bash
 # With both Backend A (:3001) and Backend B (:5150) running:
-cd tests/contract-parity
-chmod +x run-parity.sh
-./run-parity.sh
+cd example/tests/contract-parity
+bash run-parity.sh
 
 # Or test a single backend independently:
 npm run test:ts-only

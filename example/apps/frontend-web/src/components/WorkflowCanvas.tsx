@@ -225,6 +225,7 @@ export default function WorkflowCanvas() {
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             fitView
+            fitViewOptions={{ padding: 0.12, minZoom: 0.1, maxZoom: 1 }}
           >
             <Background />
             <Controls />

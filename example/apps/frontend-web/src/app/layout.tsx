@@ -1,4 +1,5 @@
 import React from "react";
+import "./globals.css";
 
 export const metadata = {
   title: "RIMORA v1.4 — Enterprise Multi-Agent SDLC Studio",
