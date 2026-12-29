@@ -38,7 +38,10 @@ db.exec(`
     artifacts_json TEXT NOT NULL,
     ontology_version TEXT NOT NULL,
     updated_at TEXT NOT NULL
-  );
+  );`);
+try { db.exec("ALTER TABLE sdlc_threads ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING';"); } catch {}
+try { db.exec("ALTER TABLE sdlc_threads ADD COLUMN status_json TEXT NOT NULL DEFAULT '\"PENDING\"';"); } catch {}
+db.exec(`
 
   CREATE TABLE IF NOT EXISTS approval_ledger (
     id TEXT PRIMARY KEY,
@@ -110,11 +113,12 @@ export class SqliteThreadRepository implements IThreadRepository {
   async save(t: SdlcThread): Promise<SdlcThread> {
     t.updated_at = new Date().toISOString();
     db.prepare(`
-      INSERT INTO sdlc_threads (id, workflow_id, current_node_id, status, intent, artifacts_json, ontology_version, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sdlc_threads (id, workflow_id, current_node_id, status, status_json, intent, artifacts_json, ontology_version, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         current_node_id = excluded.current_node_id,
         status = excluded.status,
+        status_json = excluded.status_json,
         artifacts_json = excluded.artifacts_json,
         updated_at = excluded.updated_at
     `).run(
@@ -122,6 +126,7 @@ export class SqliteThreadRepository implements IThreadRepository {
       t.workflow_id,
       t.current_node_id,
       t.status,
+      JSON.stringify(t.status),
       t.intent,
       JSON.stringify(t.artifacts),
       t.ontology_version,

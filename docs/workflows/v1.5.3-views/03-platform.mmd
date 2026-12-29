@@ -1,0 +1,151 @@
+---
+title: RIMORA v1.5.3 [Slice 3/4] — Platform, Ontology, Multi-Silo RAG & ADR-0005 Controls
+---
+flowchart TD
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ragNode fill:#3b0764,stroke:#e879f9,color:#fdf4ff
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+
+    Bus_Gates(["[From Slices 1–2] HITL Gates & Gate_Norms"]):::hitlGate
+    Bus_Actions(["[From Slices 1–2] Action-Emitting Agents"]):::infraNode
+    Bus_Seals(["[From Slices 1–2] Seals & Breakers"]):::docNode
+    Bus_Context(["[From Slices 1–2] Context Consumers"]):::ragNode
+
+    subgraph GovPlane["Governance, RBAC/ABAC, Ledger & MCP Ingress"]
+        SupSvc["Consolidated Supervisor Service (S1..S5) [DEC-09]"]:::supNode
+        PolicyEng["Policy-as-Code, RBAC & Source-ACL ABAC [DEC-09/17]"]:::policyNode
+        ApproverPolicy["ApproverPolicy [DEC-10]"]:::policyNode
+        GateRequest["GateRequest (RFC 8785 JCS) [DEC-01]"]:::specNode
+        ApprovalLedger["ApprovalLedger (W1) [DEC-10]"]:::ledgerNode
+        ActionValidator["Typed Action Validator [DEC-09]"]:::policyNode
+        McpGw["MCP & Federated Silo Gateway (W3) [DEC-09]"]:::infraNode
+        PolicyVersionGate{{"PolicyVersion Gate [DEC-12]"}}:::hitlGate
+        NodeGuard["NodeGuard [DEC-19]"]:::policyNode
+        DeadLetter["DeadLetter → Hold [DEC-19]"]:::holdNode
+        BudgetGuard{"BudgetGuard [DEC-14]"}:::policyNode
+        HitlWatchdog["HITL SLA Watchdog Worker"]:::infraNode
+        SealStates["Seal SM: SEALED → STALE → RESEALED / WAIVED [DEC-02]"]:::docNode
+        QuarantineLedger["quarantine_list_hash [DEC-02]"]:::specNode
+    end
+
+    subgraph OntologyPlane["Enterprise Ontology Plane (SoR Catalog)"]
+        OntRegistry["Ontology Registry (vN) + SoR Map"]:::ontNode
+        OntCandidate["Candidate Ontology Namespace [DEC-13]"]:::ontNode
+        SliceCompiler["Ontology Slice Compiler [DEC-13]"]:::ontNode
+        OntologyEvo["Self-Evolving Ontology Loop [DEC-13]"]:::ontNode
+        OntProof{"OntProof [DEC-13]"}:::ontNode
+        OntPublish["OntPublish (vN+1) [DEC-13]"]:::ontNode
+        OntBreaker{"Ontology Drift Breaker [DEC-14]"}:::policyNode
+    end
+
+    subgraph RagPlane["Multi-Silo Federated & Hybrid RAG Plane (DEC-17)"]
+        CtxBroker["Context Broker"]:::policyNode
+        QueryDecomp["Query Decomposer & Silo Router"]:::ontNode
+        SealFilter["SealFilter & Freshness Guard"]:::policyNode
+        LocalHybrid["1. T2 Hybrid (FTS5 / pgvector)"]:::ragNode
+        FedRagMcp["2. Zero-Copy MCP Silos (OBO)"]:::infraNode
+        StructSiloMcp["3. Structured SoR Adapters"]:::tddNode
+        OntRetriever["4a. Ontology Retriever"]:::ontNode
+        GraphQuery["4b. Cross-Silo GraphRAG (W5)"]:::tddNode
+        CrossRerank["SoR-Weighted RRF + Reranker"]:::ragNode
+        ConflictGuard["ConflictGuard & Provenance"]:::policyNode
+        SealIngest["Event Seal Ingest & Invalidator"]:::docNode
+        RepoIngest["RepoIngest (SDLC)"]:::ragNode
+        CdcConnectors["CDC & Webhook Workers"]:::docNode
+        McpSiloFleet[("Enterprise Siloed Apps / SoR")]:::infraNode
+    end
+
+    subgraph RagTiers["Tiered Memory & Shared Stores"]
+        T0a["T0a: Checkpointer [DEC-18]"]:::lgNode
+        T0b["T0b: Governance State (W4) [DEC-14]"]:::ledgerNode
+        T1["T1: Working Set & VFS [DEC-17]"]:::ragNode
+        T2["T2: Partitioned Vector/FTS Store"]:::ragNode
+        T3["T3: Lineage & Ontology Store"]:::tddNode
+        T4["T4: Cold Archive [DEC-17]"]:::infraNode
+        ArtifactStore[("Artifact Store / VCS [DEC-17]")]:::infraNode
+    end
+
+    subgraph SiloBreakers["ADR-0005 (1): Per-Silo Circuit Breakers"]
+        SiloBreakerClosed{"CLOSED (Semaphore + 1500ms)"}:::policyNode
+        SiloBreakerOpen["OPEN (5x 429/5xx/timeout in 60s)"]:::holdNode
+        SiloBreakerHalf["HALF_OPEN (2 canary calls)"]:::policyNode
+        DegradeFlag["DEGRADED_SOR_UNAVAILABLE"]:::holdNode
+    end
+
+    subgraph AclEpoch["ADR-0005 (2): Generation-Stamped ACL (acl_epoch)"]
+        IamWebhook["IAM Revocation / 5m TTL"]:::policyNode
+        EpochBump["Bump acl_epoch"]:::gwNode
+        CtxPreFilter["T2 Pre-Filter (min acl_epoch)"]:::ragNode
+        FusionVerify["Pre-Fusion Re-Check"]:::policyNode
+    end
+
+    subgraph MemoryCompaction["ADR-0005 (3): Compaction & Bi-Temporal Tombstones"]
+        T1Trigger{"75% Budget OR >32 Turns"}:::policyNode
+        ProtectedCheck["Retain Hold/Request Invariants"]:::gwNode
+        VfsOffload["Offload >4KB to VFS/Blob"]:::daNode
+        Consolidate["Episodic -> Semantic Worker"]:::ragNode
+        T2T3BiTemp[("T2/T3 Bi-Temporal Store")]:::ledgerNode
+        T4Tombstone[("T4 Tombstones")]:::ledgerNode
+    end
+
+    Port_HoldOut(["[To Slice 2] HoldDelivery"]):::holdNode
+    Port_ConflictOut(["[To Slice 2] GapDebounce Conflict Signal"]):::ontNode
+    Port_ObsOut(["[To Slice 4] ModelGw · OtelSdk · SqliteSpanStore · PolicyVersionGate"]):::specNode
+
+    Bus_Gates -.-> T0a & GateRequest & PolicyEng & ApprovalLedger
+    GateRequest --> ApprovalLedger
+    ApproverPolicy -.-> PolicyEng & ApprovalLedger
+    Bus_Actions --> ActionValidator -.-> PolicyEng
+    ActionValidator --> McpGw
+    Bus_Seals --> T0b
+    Bus_Seals ==> SealIngest
+
+    OntologyEvo -.-> OntCandidate --> OntProof
+    OntProof -->|"fail"| OntBreaker -->|"1-2"| OntologyEvo
+    OntBreaker ==>|"3+"| Port_HoldOut
+    OntBreaker --> T0b
+    OntProof -.-> OntPublish --> OntRegistry
+    OntPublish -.-> T1
+    OntRegistry --> T3 & T4 & SliceCompiler --> CtxBroker
+    SliceCompiler -.-> QueryDecomp
+
+    Bus_Context --> CtxBroker <--> T1
+    CtxBroker --> QueryDecomp --> SealFilter
+    SealFilter --> LocalHybrid & FedRagMcp & StructSiloMcp & OntRetriever
+    CtxBroker --> GraphQuery
+    LocalHybrid <--> T2
+    T2 -.-> SealFilter
+    T4 -.-> LocalHybrid
+    FedRagMcp & StructSiloMcp <--> McpGw <--> McpSiloFleet
+    GraphQuery & OntRetriever <--> T3
+    LocalHybrid & FedRagMcp & StructSiloMcp & OntRetriever & GraphQuery --> CrossRerank --> ConflictGuard --> Bus_Context
+    ConflictGuard -.-> Port_ConflictOut
+    McpSiloFleet --> CdcConnectors --> T2 & T3
+    RepoIngest --> T2
+    SealIngest -.-> T0b
+    SealIngest --> T1 & T2 & T3 & T4
+    SealIngest -.-> ArtifactStore
+
+    QueryDecomp & FedRagMcp & StructSiloMcp --> SiloBreakerClosed -->|"breached"| SiloBreakerOpen -->|"cooldown"| SiloBreakerHalf -->|"ok"| SiloBreakerClosed
+    SiloBreakerHalf -->|"fail"| SiloBreakerOpen
+    SiloBreakerOpen --> DegradeFlag --> ConflictGuard
+    IamWebhook --> EpochBump --> CtxPreFilter --> FusionVerify --> ConflictGuard
+    T1Trigger --> ProtectedCheck --> VfsOffload --> Consolidate --> T2T3BiTemp --> T4Tombstone
+    T1 -.-> T1Trigger
+    T0b -.-> HitlWatchdog
+    NodeGuard ==> DeadLetter ==> Port_HoldOut
+    BudgetGuard ==> Port_HoldOut
+
+    SiloBreakerOpen & SiloBreakerHalf & FusionVerify & VfsOffload -.-> Port_ObsOut
+    Port_ObsOut -.->|"approved policy_version"| PolicyEng

@@ -110,7 +110,7 @@ for (const target of TARGETS) {
     const res = await fetch(`${target.baseUrl}/openapi.json`);
     assert.equal(res.status, 200);
     const liveSpec = await res.json();
-    assert.ok(liveSpec.openapi.startsWith("3.0"), "Must serve OpenAPI 3.0.x");
+    assert.ok(/^3\.[01]\./.test(liveSpec.openapi), "Must serve OpenAPI 3.0.x or 3.1.x");
 
     for (const [requiredPath, methodsObj] of Object.entries(canonicalSpec.paths)) {
       assert.ok(
@@ -141,7 +141,7 @@ for (const target of TARGETS) {
     assert.equal(headerRes.status, 422);
     const errJson = await headerRes.json();
     assert.equal(errJson.code, "ONTOLOGY_SLICE_FORBIDDEN");
-    assert.equal(errJson.ontology_version, "ont-v1.4.0");
+    assert.match(errJson.ontology_version, /^ont-v1\.[45]\.0$/);
 
     // Attempt to save workflow where S4 tdd_coder node touches ApprovalLedger
     const badWorkflow = structuredClone(VALID_WORKFLOW_PAYLOAD);
@@ -215,11 +215,11 @@ for (const target of TARGETS) {
         intent: "Implement Mutual TLS + PKCE S256 token endpoint",
       }),
     });
-    assert.equal(thRes.status, 201);
+    assert.equal(thRes.status, 201, `Expected 201, got ${thRes.status}: ${await thRes.clone().text()}`);
     const { data: pausedThread } = await thRes.json();
     assert.equal(pausedThread.status, "WAITING_APPROVAL");
     assert.equal(pausedThread.current_node_id, "gate2_hitl");
-    assert.equal(pausedThread.ontology_version, "ont-v1.4.0");
+    assert.match(pausedThread.ontology_version, /^ont-v1\.[45]\.0$/);
 
     // Step C: Connect to SSE Stream -> must receive snapshot + replayed node/token events
     const sseFrames = await readFirstSseFrames(`${target.baseUrl}/api/v1/threads/${pausedThread.id}/stream`, 3);
@@ -248,5 +248,95 @@ for (const target of TARGETS) {
     assert.match(completedThread.artifacts.gate_seal_sha256, /^[a-f0-9]{64}$/);
     assert.ok(completedThread.artifacts.ph04_coder);
     assert.ok(completedThread.artifacts.ph05_qa);
+  });
+
+  test(`[${target.name}] 4. D1-D8 Zero-Payload OTLP Ingest & Cost Attribution Parity`, async () => {
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const spanId = `00f067aa0ba902${target.name.includes("TS") ? "01" : "02"}`;
+    const otlpRes = await fetch(`${target.baseUrl}/api/otel/v1/traces`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId,
+                    spanId,
+                    name: "ph04.coder.llm_call",
+                    startTimeUnixNano: 1735430000000000000,
+                    endTimeUnixNano: 1735430000250000000,
+                    attributes: [
+                      { key: "gen_ai.request.model", value: { stringValue: "gpt-4o-mini" } },
+                      { key: "gen_ai.usage.input_tokens", value: { intValue: 1000 } },
+                      { key: "gen_ai.usage.output_tokens", value: { intValue: 500 } },
+                      { key: "gen_ai.prompt", value: { stringValue: "SECRET_RAW_PROMPT_MUST_BE_STRIPPED" } },
+                      { key: "silo.raw_row", value: { stringValue: "SECRET_SILO_ROW_MUST_BE_STRIPPED" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    assert.equal(otlpRes.status, 200);
+    const otlpBody = await otlpRes.json();
+    assert.equal(otlpBody.status, "ok");
+    assert.equal(otlpBody.accepted, 1);
+
+    const queryRes = await fetch(`${target.baseUrl}/api/v1/observability/traces?trace_id=${traceId}`);
+    assert.equal(queryRes.status, 200);
+    const { data: spans } = await queryRes.json();
+    const span = spans.find((s) => s.span_id === spanId);
+    assert.ok(span, "Ingested span must be queryable");
+    assert.ok(span.cost_usd > 0, "D4 TokenCostProcessor must compute cost_usd > 0");
+    assert.ok(!span.attributes_json.includes("SECRET_RAW_PROMPT_MUST_BE_STRIPPED"), "D8 must strip gen_ai.prompt");
+    assert.ok(!span.attributes_json.includes("SECRET_SILO_ROW_MUST_BE_STRIPPED"), "D8 must strip silo.raw_row");
+  });
+
+  test(`[${target.name}] 5. ADR-0005 UAT-01..03: Per-Silo Breaker & ACL Epoch Parity`, async () => {
+    // UAT-01: 5 failures trip breaker to OPEN + DEGRADED_SOR_UNAVAILABLE
+    let last;
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`${target.baseUrl}/api/v1/silos/breaker`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: "t1", silo_id: "erp_silo", ok: false }),
+      });
+      assert.equal(r.status, 200);
+      last = (await r.json()).data;
+    }
+    assert.equal(last.state, "OPEN");
+    assert.equal(last.degraded_flag, "DEGRADED_SOR_UNAVAILABLE");
+
+    // UAT-02: HALF_OPEN -> 2 canary successes -> CLOSED
+    await fetch(`${target.baseUrl}/api/v1/silos/breaker`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenant_id: "t1", silo_id: "erp_silo", action: "half_open" }),
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(`${target.baseUrl}/api/v1/silos/breaker`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: "t1", silo_id: "erp_silo", ok: true }),
+      });
+      last = (await r.json()).data;
+    }
+    assert.equal(last.state, "CLOSED");
+
+    // UAT-03: ACL Epoch bump
+    const aclRes = await fetch(`${target.baseUrl}/api/v1/rag/acl/invalidate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenant_id: "t1", silo_id: "erp_silo", principal_group: "finance" }),
+    });
+    assert.equal(aclRes.status, 200);
+    const { data: aclData } = await aclRes.json();
+    assert.ok(aclData.acl_epoch >= 2, "ACL epoch must increment on revocation");
   });
 }

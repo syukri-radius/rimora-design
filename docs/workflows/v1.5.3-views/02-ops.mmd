@@ -1,0 +1,130 @@
+---
+title: RIMORA v1.5.3 [Slice 2/4] — Live Ops, Incident Response & Hold Engine (S5)
+---
+flowchart TD
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef subNode fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef opsLoop fill:#064e3b,stroke:#34d399,color:#ecfdf5
+    classDef infraNode fill:#0f172a,stroke:#94a3b8,color:#f1f5f9
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+
+    Port_ReleaseEvent(["[From Slice 1] DocSeal3: release_sealed"]):::eventNode
+    Port_ConflictSignal(["[From Slice 3] ConflictGuard DEGRADED_SOR_UNAVAILABLE"]):::ontNode
+
+    subgraph S5["5. Live Ops & Change — Long-Running Workflow (PH06 / PH07)"]
+        ReleaseEvent["ReleaseEventDispatcher [DEC-07]"]:::eventNode
+        PostBuildRouter{"PostBuildRouter [DEC-07]"}:::policyNode
+        OpsStartGuard{"OpsStartGuard [DEC-07]"}:::policyNode
+        ReleaseExecutor["ReleaseExecutor [DEC-08]"]:::opsLoop
+        PostDeployVerification["PostDeployVerification [DEC-08]"]:::opsLoop
+        OpsIn(["Ops Workflow Start (1 thread / release)"]):::docNode
+        LiveOps["PH06-S5OPS: Live Ops & SLOs"]:::opsLoop
+        Monitor["PH07-S5MON: Telemetry"]:::opsLoop
+        GapDebounce["Gap Dedup/Debounce [DEC-13]"]:::ontNode
+        EventClass{"Event & Change Classifier [DEC-11]"}:::policyNode
+        TuningBreaker{"TuningBreaker [DEC-14]"}:::policyNode
+        SecIR["Security IR Sub-path [DEC-08]"]:::holdNode
+        IncDetect["Incident Detected"]:::holdNode
+        IncTriage["PH07-S5INC: Triage & Repro"]:::daNode
+        RollbackEval{"Rollback or Hotfix?"}:::lgNode
+        ExecRollback["Rollback + Prior Ont Snapshot"]:::holdNode
+        RollbackVerified["RollbackVerified [DEC-08]"]:::opsLoop
+        RollbackRecord["RollbackRecord [DEC-08]"]:::ledgerNode
+        EmergGate{{"Emergency Hotfix Gate"}}:::hitlGate
+        EmergNorm["EmergNorm + Waiver [DEC-03]"]:::policyNode
+        EmergEval{"Emergency Router"}:::lgNode
+        Page["Rollback + Page On-Call [DEC-19]"]:::holdNode
+        HotfixOut(["ChangeRequested (NEW run) [DEC-07]"]):::subNode
+        PIR["PIR & Backfill Queue [DEC-08]"]:::tddNode
+        SupChange["Supervisor: Ops/Change (S5)"]:::supNode
+        CRBudgetGuard{"CR Budget Guard [DEC-14]"}:::policyNode
+        ChangeGate{{"Change / Closure Gate"}}:::hitlGate
+        ChangeNorm["ChangeNorm [DEC-10]"]:::policyNode
+        ChangeEval{"Change Router"}:::lgNode
+        CR_LowOut(["Low-Risk CR"]):::subNode
+        CR_HighOut(["High-Risk CR"]):::daNode
+        CR_HoldOut(["CR Hold"]):::holdNode
+        ClosureReadiness{"ClosureReadiness [DEC-08]"}:::policyNode
+        DocSealOps["Ops/CR Seal"]:::docNode
+    end
+
+    subgraph HoldEngine["Hold, Remediation & SLA Watchdog (DEC-06 / DEC-19)"]
+        HitlWatchdog["HITL SLA Watchdog Worker"]:::infraNode
+        DeadLetter["DeadLetter [DEC-19]"]:::holdNode
+        BudgetCap["BudgetGuard Cap [DEC-14]"]:::policyNode
+        HoldDelivery["HoldDelivery (T0b) [DEC-06]"]:::holdNode
+        HoldOps["HoldOps (T0b) [DEC-06]"]:::holdNode
+        HoldRemediate{"Remediation Router [DEC-06]"}:::policyNode
+        HoldEscBreaker{"Hold Escalation Breaker [DEC-19]"}:::policyNode
+        CancelGate{{"Cancel Gate [DEC-06]"}}:::hitlGate
+    end
+
+    Port_DeliveryReentry(["[To Slice 1] PH02 / PH03 / ContractAmend / PH04 / QaLead / Gate1 / PH08"]):::specNode
+    Port_PlatformOps(["[To Slice 3] T0a/T0b · ApprovalLedger · SealIngest · OntologyEvo"]):::specNode
+    Port_ObsOps(["[To Slice 4] OtelSdk · BffOtlpRoute"]):::specNode
+
+    Port_ReleaseEvent ==> ReleaseEvent --> PostBuildRouter
+    PostBuildRouter -->|"child build"| SupChange
+    PostBuildRouter -->|"first release"| OpsStartGuard
+    OpsStartGuard -->|"absent"| ReleaseExecutor --> PostDeployVerification --> OpsIn
+    OpsStartGuard -->|"live"| LiveOps
+    PostDeployVerification ==>|"fail"| ExecRollback
+    OpsIn --> LiveOps --> Monitor --> EventClass
+    Monitor -.-> GapDebounce
+    Port_ConflictSignal -.-> GapDebounce
+    GapDebounce -.-> Port_PlatformOps
+
+    EventClass ==>|"Security"| SecIR ==>|"confirmed"| IncTriage
+    EventClass ==>|"Outage"| IncDetect --> IncTriage --> RollbackEval
+    EventClass ==>|"Emergency"| EmergGate
+    EventClass -->|"Tuning"| TuningBreaker -->|"1-2"| LiveOps
+    TuningBreaker ==>|"3"| SupChange
+    TuningBreaker ==>|"4+"| HoldOps
+    EventClass -->|"CR / Closure"| SupChange
+
+    RollbackEval ==>|"Rollback"| ExecRollback --> RollbackVerified --> RollbackRecord --> PIR
+    RollbackEval ==>|"Hotfix"| EmergGate
+    EmergGate ==> EmergNorm --> EmergEval
+    EmergEval -->|"APPROVE"| HotfixOut -->|"NEW run"| Port_DeliveryReentry
+    EmergEval ==>|"REJECT / HOLD"| Page --> ExecRollback
+    HotfixOut -.-> PIR
+    PIR -->|"Backfill CR"| SupChange
+    PIR -->|"Stabilized"| LiveOps
+    PIR & EmergNorm & RollbackRecord ==> Port_PlatformOps
+
+    SupChange --> CRBudgetGuard
+    CRBudgetGuard ==>|"cap"| CR_HoldOut --> HoldOps
+    CRBudgetGuard -->|"OK"| ChangeGate ==> ChangeNorm --> ChangeEval
+    ChangeEval -->|"Low-Risk CR"| CR_LowOut --> Port_DeliveryReentry
+    ChangeEval -->|"High-Risk CR"| CR_HighOut --> Port_DeliveryReentry
+    ChangeEval -->|"DEFER"| LiveOps
+    ChangeEval ==>|"REJECT / HOLD"| CR_HoldOut
+    ChangeEval -->|"APPROVE Closure"| ClosureReadiness
+    ClosureReadiness ==>|"ready"| DocSealOps --> Port_DeliveryReentry
+    ClosureReadiness ==>|"blocked"| CR_HoldOut
+
+    HitlWatchdog ==>|"S1–S4 timeout"| HoldDelivery
+    HitlWatchdog ==>|"S5 timeout"| HoldOps
+    HitlWatchdog ==>|"Emergency timeout"| Page
+    DeadLetter & BudgetCap ==> HoldDelivery
+    HoldDelivery & HoldOps --> HoldRemediate
+    HoldRemediate -->|"delivery / closure"| Port_DeliveryReentry
+    HoldRemediate -->|"ops_hold"| SupChange
+    HoldRemediate -->|"ontology / STALE"| Port_PlatformOps
+    HoldDelivery & HoldOps ==>|"Escalate"| HoldEscBreaker
+    HoldEscBreaker -->|"under cap"| Port_DeliveryReentry
+    HoldEscBreaker ==>|"cap"| CancelGate
+    HoldDelivery & HoldOps ==>|"CANCEL"| CancelGate
+    CancelGate ==> Port_DeliveryReentry
+    CancelGate -.-> Port_PlatformOps
+    LiveOps & Monitor -.-> Port_ObsOps
