@@ -1,0 +1,69 @@
+---
+title: RIMORA v1.5.3 [Slice 4/4] — Observability, Model Gateway & Hardening Telemetry (D1–D8)
+---
+flowchart TD
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+    classDef ledgerNode fill:#4a044e,stroke:#e879f9,color:#fdf4ff
+    classDef otelNode fill:#082f49,stroke:#22d3ee,color:#ecfeff
+    classDef bizNode fill:#365314,stroke:#a3e635,color:#f7fee7
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef noteStyle fill:#0c4a6e,stroke:#38bdf8,color:#f0f9ff
+
+    Bus_LlmAgents(["[From Slices 1–3] LLM-Calling Agents & QueryDecomp"]):::gwNode
+    Bus_InternalSpans(["[From Slices 1–3] Graph, Gate, Silo & Ontology Spans"]):::otelNode
+    Bus_ExternalOtlp(["[From Slices 1–2] ExecSandbox · LiveOps · Monitor · CDC"]):::otelNode
+    Bus_Adr0005Taps(["[From Slice 3 ADR-0005] SiloBreaker · ACL Drop · Compaction Taps"]):::policyNode
+
+    subgraph EgressPlane["Sole Model Egress & Zero-Payload Privacy (DEC-11 / DEC-14)"]
+        BudgetGuard{"BudgetGuard [DEC-14]"}:::policyNode
+        ModelGw["ModelGw / Token Interceptor (D4)<br/>SLM PII redaction · tenant HMAC [DEC-11]"]:::gwNode
+        ApprovedLlm(["Approved Upstream LLM Endpoints"]):::specNode
+        ContentVault[("Encrypted Redacted Content Vault<br/>short TTL · break-glass RBAC")]:::ledgerNode
+    end
+
+    subgraph OtelPipeline["OTel-Native Processing (Next.js TS | Loco-rs Rust)"]
+        OtelSdk["OTel SDK (D1, D2) [DEC-18]"]:::otelNode
+        BffOtlpRoute["POST /api/otel/v1/traces [DEC-18]"]:::otelNode
+        GenAiProc["GenAiSpanProcessor (D3)<br/>zero-payload guard [DEC-18]"]:::otelNode
+        CostProc["TokenCostProcessor (D4) [DEC-18]"]:::otelNode
+        PricingTable["PricingTable (versioned)"]:::specNode
+        SqliteSpanStore[("SqliteSpanStore (D5)<br/>append-only WAL [DEC-18]")]:::otelNode
+        SpanRetention["SpanRetention"]:::specNode
+        SigningKeys["SigningKeys"]:::specNode
+    end
+
+    subgraph AnalyticsPlane["Analytics & Closed-Loop Governance (DEC-12)"]
+        TraceAdapter["AgentPrism TraceViewer (D6)"]:::otelNode
+        CostDash["Cost, Silo, Breaker & ACL Dashboards (D7)"]:::bizNode
+        TraceReplay["TraceReplay (metadata-only) [DEC-12]"]:::bizNode
+        PolicyVersionGate{{"PolicyVersion Gate [DEC-12]"}}:::hitlGate
+    end
+
+    Port_HoldBudget(["[To Slice 2] HoldDelivery"]):::holdNode
+    Port_TunedTargets(["[To Slices 1–3] PolicyEng · OntologyEvo · Breakers · CRBudgetGuard · ApprovalLedger"]):::policyNode
+
+    Bus_LlmAgents --> ModelGw
+    ModelGw <--> BudgetGuard
+    BudgetGuard ==>|"cap"| Port_HoldBudget
+    BudgetGuard -.->|"kill-switch"| ModelGw
+    ModelGw --> ApprovedLlm
+    ModelGw -.- ContentVault
+    ModelGw --> OtelSdk
+
+    Bus_InternalSpans -.-> OtelSdk
+    Bus_ExternalOtlp --> BffOtlpRoute
+    Bus_ExternalOtlp -.-> SigningKeys
+    Bus_Adr0005Taps -.-> SqliteSpanStore
+
+    OtelSdk --> GenAiProc --> CostProc --> SqliteSpanStore
+    CostProc -.-> PricingTable
+    BffOtlpRoute --> SqliteSpanStore
+    SqliteSpanStore --> SpanRetention
+    SqliteSpanStore --> TraceAdapter & CostDash & TraceReplay
+    TraceReplay -.-> PolicyVersionGate --> Port_TunedTargets
+
+    N_D8["D8 [DEC-11]: Zero raw prompts, completions, or silo payloads in SqliteSpanStore, T0a, or TraceReplay.<br/>ADR-0005 taps record breaker state transitions, ACL epoch drops, and VFS compaction counts only."]:::noteStyle
+    GenAiProc -.- N_D8

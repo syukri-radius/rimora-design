@@ -1,0 +1,193 @@
+---
+title: RIMORA v1.5.3 [Slice 1/4] — Delivery Lifecycle & Dual-Backend Parity (S0–S4)
+---
+flowchart TD
+    classDef lgNode fill:#1e293b,stroke:#38bdf8,color:#f8fafc
+    classDef daNode fill:#1e3a8a,stroke:#93c5fd,color:#eff6ff
+    classDef lcNode fill:#312e81,stroke:#a5b4fc,color:#eef2ff
+    classDef supNode fill:#4c1d95,stroke:#c084fc,color:#f5f3ff
+    classDef docNode fill:#701a75,stroke:#f0abfc,color:#fdf4ff
+    classDef subNode fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+    classDef sandboxNode fill:#172554,stroke:#60a5fa,color:#eff6ff
+    classDef qaNode fill:#134e4a,stroke:#2dd4bf,color:#f0fdfa
+    classDef hitlGate fill:#7c2d12,stroke:#fb923c,color:#fff7ed
+    classDef policyNode fill:#78350f,stroke:#facc15,color:#fefce8
+    classDef holdNode fill:#7f1d1d,stroke:#f87171,color:#fef2f2
+    classDef terminal fill:#111827,stroke:#64748b,color:#e2e8f0
+    classDef tddNode fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+    classDef gwNode fill:#1e3a8a,stroke:#38bdf8,color:#eff6ff
+    classDef ontNode fill:#115e59,stroke:#2dd4bf,color:#f0fdfa
+    classDef specNode fill:#155e75,stroke:#67e8f9,color:#ecfeff
+    classDef eventNode fill:#1e3a5f,stroke:#7dd3fc,color:#eff6ff
+
+    subgraph DualBackend["0. Interchangeable API Backend Runtime (OpenAPI 3.1 + RFC 8785 JCS)"]
+        OpenApiContract["Canonical OpenAPI 3.1 JSON + RFC 8785 JCS"]:::specNode
+        TsRuntime["Option A: Next.js BFF (LangChain / LangGraph / DeepAgents)"]:::gwNode
+        RustRuntime["Option B: Loco-rs 1.4 (Rig 0.47.2 / RimoraGraph FSM)"]:::gwNode
+        ParityVerifier["OpenAPI & JCS Hash Conformance Suite"]:::qaNode
+        OpenApiContract --> TsRuntime & RustRuntime
+        TsRuntime & RustRuntime -.-> ParityVerifier
+    end
+
+    subgraph S1["1. Sponsorship & Portfolio Governance (Sponsor / PMO)"]
+        PH01_Intake[["PH01-S1INT: Intake Subgraph<br/>NEW | ENHANCEMENT | BUG_FIX"]]:::lcNode
+        IntentRouter{"Intent Mode Router<br/>[DEC-15]"}:::policyNode
+        GovProfile["Governance Profile<br/>[DEC-15]"]:::specNode
+        PH02_Charter[["PH02-S1CHR: Charter Subgraph"]]:::daNode
+        Sup1["Supervisor: Governance Policy (S1)"]:::supNode
+        Gate1_HITL{{"Gate 1: Feasibility & Investment"}}:::hitlGate
+        Gate1_Norm["Gate1_Norm (JCS) [DEC-10]"]:::policyNode
+        Gate1_Eval{"Gate 1 Router"}:::lgNode
+        RevBreaker1{"RevBreaker1 [DEC-14]"}:::policyNode
+        DocSeal1["Gate 1 Seal"]:::docNode
+        PH08_Closure[["PH08-S1HND: Closure Subgraph"]]:::daNode
+        ClosureRouter{"Closure Disposition"}:::lgNode
+        ClosedCancelled(["Closed: Cancelled / Rejected"]):::terminal
+        ClosedDone(["Closed: Operational & Governed"]):::terminal
+    end
+
+    subgraph S2["2. Product, Ontology & TDD Contract Authority (PH03)"]
+        PH03_In(["PH03 Drafts + Intent"]):::docNode
+        PH03_Lead["PH03-S2DSN: Design Lead"]:::daNode
+        OntBind["Ontology Contract Binder<br/>Candidate + SoR [DEC-13]"]:::ontNode
+        OntPinLive["Read-Only Live Ont Binder (BUG_FIX)"]:::ontNode
+        TddSpec["TDD Contract Author [DEC-16]"]:::tddNode
+        ArchRev["Arch & FinOps Review"]:::daNode
+        SecThreat["Security & Threat Review"]:::qaNode
+        CompRev["Compliance & GRC Review"]:::qaNode
+        PH03_Agg["PH03 Aggregator<br/>GRC → Sec → Ont → Arch → Lead [DEC-16]"]:::docNode
+        ContractAmend["Contract Amendment [DEC-03]"]:::tddNode
+        RevBreaker2{"RevBreaker2 [DEC-14]"}:::policyNode
+    end
+
+    subgraph S4["4. Delivery — TDD Wired Coding (PH04)"]
+        PH04_In(["PH04 Entry: PinBuildContext [DEC-02]"]):::docNode
+        RedGate{"Red Baseline Verified?"}:::tddNode
+        RedWaiverGate{{"Red Waiver Gate [DEC-03]"}}:::hitlGate
+        RepoExp["PH04-S4EXP: RepoExplorer"]:::subNode
+        Coder["PH04-S4BLD: Coder Agent"]:::sandboxNode
+        CmdPolicy{"Shell Policy-as-Code [DEC-09]"}:::policyNode
+        SupShell["Supervisor: Build/Shell Policy (S4)"]:::supNode
+        ShellGate{{"PH04-S4SHL: ShellGate"}}:::hitlGate
+        ShellNorm["ShellNorm [DEC-10]"]:::policyNode
+        ShellEval{"ShellGate Router"}:::lgNode
+        ExecSandbox["Sandboxed Runner [DEC-04]"]:::sandboxNode
+        TamperGuard{"Post-exec hash recheck [DEC-04]"}:::tddNode
+        MutationPolicy{"MutationPolicy [DEC-09]"}:::policyNode
+        IntegrityIncident["Integrity Incident [DEC-04]"]:::holdNode
+        ReflectEval{"All Sealed Tests Green? [DEC-04]"}:::lgNode
+        CodeBreaker{"Coding Breaker [DEC-14]"}:::policyNode
+        CodeEscGate{{"Code Escalation Gate [DEC-05]"}}:::hitlGate
+        DocSealShell["Build Artifact Seal [DEC-04]"]:::docNode
+    end
+
+    subgraph S3["3. Risk, Assurance & TDD QA (PH05)"]
+        Sup2["Supervisor: Design/TDD Briefing (S2)"]:::supNode
+        Gate2_HITL{{"Gate 2: Design & Test Contract"}}:::hitlGate
+        Gate2_Norm["Gate2_Norm [DEC-10]"]:::policyNode
+        Gate2_Eval{"Gate 2 Router"}:::lgNode
+        DocSeal2["Gate 2 Seal [DEC-02]"]:::docNode
+        QaLead["PH05-S3QAL: QA Lead"]:::qaNode
+        QaModeRouter{"QA Track Router"}:::policyNode
+        FuncQA["Functional & OpenAPI Contract QA"]:::qaNode
+        NonFuncQA["Non-Functional QA"]:::qaNode
+        HotfixQA["Hotfix QA (scoped) [DEC-03]"]:::qaNode
+        QuarantineProposal["FlakeQuarantineProposal [DEC-02]"]:::policyNode
+        QaPolicy["TDD & Ont QA Policy Gate"]:::policyNode
+        QaEval{"PH05-S3QAE: Triage"}:::lgNode
+        QaBreaker{"QA Loop Breaker [DEC-14]"}:::policyNode
+        DefectClassify{"Defect Classifier [DEC-05]"}:::policyNode
+        DefectBreaker{"DefectBreaker [DEC-14]"}:::policyNode
+        QaEvidence["QA Evidence Seal [DEC-10]"]:::docNode
+        Sup3["Supervisor: QA/RTM Release Pack (S3)"]:::supNode
+        Gate3_HITL{{"Gate 3: Release / Cutover"}}:::hitlGate
+        Gate3_Norm["Gate3_Norm [DEC-08]"]:::policyNode
+        Gate3_Eval{"Gate 3 Router"}:::lgNode
+        DocSeal3["Gate 3 Seal [DEC-07]"]:::docNode
+    end
+
+    Port_HoldDelivery(["[To Slice 2] HoldDelivery"]):::holdNode
+    Port_CancelGate(["[To Slice 2] CancelGate"]):::hitlGate
+    Port_ReleaseEvent(["[To Slice 2] ReleaseEventDispatcher"]):::eventNode
+    Port_OpsReentry(["[From Slice 2] Hotfix / CR / DocSealOps"]):::eventNode
+    Port_Platform(["[To Slice 3] ApprovalLedger · T0a/T0b · SealIngest · OntPublish · CtxBroker"]):::specNode
+    Port_Obs(["[To Slice 4] ModelGw · OtelSdk · SigningKeys"]):::specNode
+
+    PH01_Intake --> IntentRouter
+    IntentRouter -->|"NEW"| PH02_Charter
+    IntentRouter -->|"ENHANCEMENT"| PH03_In
+    IntentRouter -->|"BUG_FIX"| OntPinLive --> TddSpec
+    OntPinLive -.-> PH03_Agg
+    IntentRouter -.-> GovProfile
+    PH02_Charter --> Sup1 --> Gate1_HITL ==> Gate1_Norm --> Gate1_Eval
+    Gate1_Eval -->|"APPROVE"| DocSeal1
+    Gate1_Eval -->|"REVISE"| RevBreaker1
+    RevBreaker1 -->|"under cap"| PH02_Charter
+    RevBreaker1 ==>|"cap"| Port_HoldDelivery
+    Gate1_Eval ==>|"HOLD"| Port_HoldDelivery
+    Gate1_Eval ==>|"REJECT"| PH08_Closure
+    PH08_Closure --> ClosureRouter -->|"OPERATIONAL"| ClosedDone
+    ClosureRouter ==>|"REJECTED | CANCELLED | ABORTED"| ClosedCancelled
+
+    DocSeal1 --> PH03_In --> PH03_Lead --> OntBind --> TddSpec
+    TddSpec --> ArchRev & SecThreat & CompRev --> PH03_Agg
+    OntBind -.-> PH03_Agg
+    PH03_Agg --> Sup2 --> Gate2_HITL ==> Gate2_Norm --> Gate2_Eval
+    Gate2_Eval -->|"APPROVE"| DocSeal2
+    Gate2_Eval -.->|"ont-only vN+1"| Port_Platform
+    Gate2_Eval -->|"REVISE"| RevBreaker2
+    RevBreaker2 -->|"under cap"| PH03_Lead
+    RevBreaker2 ==>|"cap"| Port_HoldDelivery
+    Gate2_Eval ==>|"HOLD / REJECT"| Port_HoldDelivery
+
+    DocSeal2 --> PH04_In --> RedGate
+    ContractAmend -->|"DocSeal_Delta"| PH04_In
+    RedGate -->|"Red Confirmed"| RepoExp --> Coder
+    RedGate -->|"Waiver"| RedWaiverGate -->|"APPROVE"| RepoExp
+    RedWaiverGate ==>|"REJECT"| Port_HoldDelivery
+    RedGate -->|"tdd_baseline"| DefectClassify
+    Coder -.-> ContractAmend
+    Coder --> CmdPolicy
+    CmdPolicy -->|"Allowlisted"| ExecSandbox
+    CmdPolicy -->|"Needs Approval"| SupShell --> ShellGate ==> ShellNorm --> ShellEval
+    ShellEval -->|"APPROVE"| ExecSandbox
+    ShellEval -->|"REVISE"| SupShell
+    ShellEval ==>|"REJECT / HOLD"| Port_HoldDelivery
+    ExecSandbox -->|"build fail"| CodeBreaker
+    ExecSandbox --> TamperGuard -->|"Pass"| ReflectEval
+    TamperGuard ==>|"tamper"| MutationPolicy --> IntegrityIncident ==> Port_HoldDelivery
+    ReflectEval -->|"Green"| DocSealShell --> QaLead
+    ReflectEval -->|"Fail"| CodeBreaker
+    CodeBreaker -->|"1-2"| Coder
+    CodeBreaker ==>|"3"| CodeEscGate
+    CodeBreaker ==>|"4+"| Port_HoldDelivery
+    CodeEscGate -->|"RETRY_WITH_GUIDANCE"| Coder
+    CodeEscGate ==>|"HOLD"| Port_HoldDelivery
+    CodeEscGate ==>|"ABORT"| Port_CancelGate
+
+    ParityVerifier -.-> FuncQA
+    QaLead --> QaModeRouter
+    QaModeRouter -->|"NEW / ENHANCEMENT / BUG_FIX"| FuncQA
+    QaModeRouter -->|"NEW / ENHANCEMENT"| NonFuncQA
+    QaModeRouter -->|"HOTFIX"| HotfixQA
+    QaLead -.-> QuarantineProposal -.-> Sup3
+    FuncQA & NonFuncQA & HotfixQA --> QaPolicy --> QaEval
+    QaEval -->|"Harness / Flake"| QaBreaker -->|"1-2"| QaLead
+    QaBreaker ==>|"3+"| Port_HoldDelivery
+    QaEval -->|"Defect"| DefectClassify --> DefectBreaker
+    DefectBreaker -->|"1-2: code / contract"| ContractAmend
+    DefectBreaker -->|"1-2: design"| PH03_Lead
+    DefectBreaker -->|"1-2: ontology"| Port_Platform
+    DefectBreaker -->|"1-2: tdd_baseline"| RedGate
+    DefectBreaker ==>|"3+"| Port_HoldDelivery
+    QaEval -->|"PASS"| QaEvidence --> Sup3 --> Gate3_HITL ==> Gate3_Norm --> Gate3_Eval
+    Gate3_Eval -->|"APPROVE"| DocSeal3 ==>|"release_sealed"| Port_ReleaseEvent
+    Gate3_Eval -->|"REVISE / Defects"| DefectClassify
+    Gate3_Eval ==>|"HOLD / REJECT"| Port_HoldDelivery
+
+    Port_OpsReentry -.->|"Hotfix / Low-Risk CR"| PH04_In
+    Port_OpsReentry -.->|"High-Risk CR"| PH02_Charter
+    Port_OpsReentry ==>|"DocSealOps / CancelGate"| PH08_Closure
+    DocSeal1 & DocSeal2 & DocSealShell & DocSeal3 -.-> Port_Platform
+    TsRuntime & RustRuntime -.->|"T0a checkpoints"| Port_Platform
+    ExecSandbox -.->|"signed report"| Port_Obs

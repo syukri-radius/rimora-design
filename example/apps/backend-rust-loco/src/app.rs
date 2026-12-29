@@ -25,7 +25,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::application::{ports::ThreadStreamBus, use_cases::SdlcOrchestrationUseCases};
-use crate::controllers::{openapi::ApiDoc, rag, stream, threads, workflows};
+use crate::controllers::{hardening, observability, openapi::ApiDoc, rag, stream, threads, workflows};
 use crate::infrastructure::{
     embedder::DeterministicOrRigEmbedder,
     ontology_middleware::ontology_slice_guard,
@@ -76,6 +76,8 @@ impl Hooks for App {
             .merge(threads::routes(use_cases.clone()))
             .merge(stream::routes(use_cases.clone(), stream_bus))
             .merge(rag::routes(use_cases))
+            .merge(observability::routes())
+            .merge(hardening::routes())
             .layer(middleware::from_fn(ontology_slice_guard));
 
         let docs_routes = SwaggerUi::new("/docs").url("/openapi.json", ApiDoc::openapi());

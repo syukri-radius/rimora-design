@@ -92,3 +92,83 @@ CREATE INDEX IF NOT EXISTS idx_threads_workflow ON sdlc_threads(workflow_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_thread ON approval_ledger(thread_id);
 CREATE INDEX IF NOT EXISTS idx_seal_release ON seal_lifecycle(release_id);
 CREATE INDEX IF NOT EXISTS idx_hold_thread ON hold_records(thread_id);
+
+-- ============================================================================
+-- D4/D5/D8: Zero-Payload Observability Plane (SqliteSpanStore + ContentVault)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS otel_spans (
+    span_id TEXT PRIMARY KEY,
+    trace_id TEXT NOT NULL,
+    parent_span_id TEXT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'INTERNAL',
+    start_time_ns INTEGER NOT NULL,
+    end_time_ns INTEGER NOT NULL,
+    status_code TEXT NOT NULL DEFAULT 'UNSET',
+    attributes_json TEXT NOT NULL DEFAULT '{}',
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    thread_id TEXT,
+    checkpoint_id TEXT,
+    seal_id TEXT,
+    ont_version TEXT,
+    backend_runtime TEXT NOT NULL,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS content_vault (
+    vault_id TEXT PRIMARY KEY,
+    span_id TEXT NOT NULL,
+    hmac_digest TEXT NOT NULL,
+    encrypted_payload TEXT NOT NULL,
+    ttl_expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pricing_table (
+    model_id TEXT NOT NULL,
+    version TEXT NOT NULL,
+    input_cost_per_1k REAL NOT NULL,
+    output_cost_per_1k REAL NOT NULL,
+    effective_from TEXT NOT NULL,
+    PRIMARY KEY (model_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_otel_trace ON otel_spans(trace_id);
+CREATE INDEX IF NOT EXISTS idx_otel_thread ON otel_spans(thread_id);
+CREATE INDEX IF NOT EXISTS idx_otel_tenant ON otel_spans(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_vault_span ON content_vault(span_id);
+
+-- ============================================================================
+-- ADR-0005: Per-Silo Breakers, ACL Epoch Invalidation & Bi-Temporal Retention
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS silo_registry (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    silo_id TEXT NOT NULL,
+    connector_type TEXT NOT NULL,
+    sor_authority_weight REAL NOT NULL DEFAULT 1.0,
+    timeout_ms INTEGER NOT NULL DEFAULT 1500,
+    PRIMARY KEY (tenant_id, silo_id)
+);
+
+CREATE TABLE IF NOT EXISTS breaker_counters (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    silo_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'CLOSED',
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    half_open_successes INTEGER NOT NULL DEFAULT 0,
+    last_failure_at TEXT,
+    next_retry_at TEXT,
+    PRIMARY KEY (tenant_id, silo_id)
+);
+
+CREATE TABLE IF NOT EXISTS acl_epochs (
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    silo_id TEXT NOT NULL,
+    principal_group TEXT NOT NULL,
+    acl_epoch INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, silo_id, principal_group)
+);
